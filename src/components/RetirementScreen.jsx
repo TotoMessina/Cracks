@@ -1,21 +1,30 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { sound } from '../utils/audio';
-import { saveLegendToHallOfFame, computeGlory } from '../utils/storage';
+import { saveLegendToHallOfFame, computeGlory, claimCareerLegacy, unlockLegacyItem } from '../utils/storage';
+import { legacyPointsFromGlory } from '../game/legacy';
+import { RETIREMENT_TEXT } from '../game/aging';
+import { buildPersonalEpilogue } from '../game/personalLife';
+import LegacyShop from './LegacyShop';
 import CareerHighlights from './CareerHighlights';
 import { RefreshCw, Crown, Briefcase } from 'lucide-react';
 
 export default function RetirementScreen({
   player,
   onNewGame,
+  onPlayDynasty,
   onOpenHallOfFame,
   onOpenManagerMode
 }) {
-  const isGk = player.position === 'arquero';
+  const isGk = player.position === 'arquero' || player.position === 'defensor';
+  const canPlayDynasty = Boolean(onPlayDynasty && (player.family?.hasChild || (player.hasStatue && player.age >= 24)));
+  const epilogue = buildPersonalEpilogue(player);
 
   // Glory points (shared formula, includes the difficulty multiplier)
   const glory = computeGlory(player);
   const totalGloryScore = glory.total;
+  const earnedLegacyPts = legacyPointsFromGlory(totalGloryScore);
+  const [legacyState, setLegacyState] = useState(() => claimCareerLegacy(player).state);
   const TIERS = [
     ['Trotamundos del Fútbol', 'bg-gray-800 text-gray-300'],
     ['NIVEL CAMPEÓN DESTACADO: Respetado en todo el continente', 'bg-blue-400 text-black'],
@@ -53,7 +62,8 @@ export default function RetirementScreen({
           ¡GRACIAS POR EL FÚTBOL!
         </h1>
         <p className="text-sm text-gray-300 mt-1 max-w-lg mx-auto">
-          Tras una trayectoria inolvidable a lo largo de {player.seasonsPlayed} temporadas, cuelgas los botines ante un estadio que corea tu nombre.
+          Colgaste los botines a los {player.age} años, después de {player.seasonsPlayed} temporadas.
+          {RETIREMENT_TEXT[player.retirementReason] && ` ${RETIREMENT_TEXT[player.retirementReason]}`}
         </p>
       </div>
 
@@ -111,11 +121,55 @@ export default function RetirementScreen({
         </div>
       </div>
 
+      {/* Personal life & post-career epilogue */}
+      <div className="bg-[#0e1712] border border-white/10 rounded-2xl p-5 text-left space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xs font-black uppercase tracking-wider text-emerald-300">
+            🏡 Tu vida fuera de la cancha
+          </h2>
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+            <span className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-gray-200">
+              {epilogue.residence.name}
+            </span>
+            <span className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-[#22E748]">
+              Bienestar {epilogue.wellbeing}/100
+            </span>
+            {epilogue.coachingCourse && (
+              <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-200">
+                📋 Curso de DT
+              </span>
+            )}
+          </div>
+        </div>
+        <ul className="space-y-1 text-xs text-gray-300 leading-relaxed">
+          {epilogue.summaryLines.map((line, idx) => (
+            <li key={idx}>• {line}</li>
+          ))}
+        </ul>
+        {epilogue.projects.length > 0 && (
+          <div className="pt-2 border-t border-white/5 flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="text-gray-400 font-bold">Proyectos post-retiro:</span>
+            {epilogue.projects.map(proj => (
+              <span key={proj.id} className="px-2 py-0.5 rounded-lg bg-[#13241a] border border-[#22E748]/30 text-emerald-200 font-semibold">
+                {proj.name}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Highlights timeline + share card */}
       <CareerHighlights player={player} showShare />
 
-      {/* Action Buttons: New Game, Hall of Fame, Manager Mode */}
-      <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
+      {/* Roguelike meta-progression unlock shop */}
+      <LegacyShop
+        legacyState={legacyState}
+        pointsAdded={earnedLegacyPts}
+        onUnlock={(id) => setLegacyState(unlockLegacyItem(id).state)}
+      />
+
+      {/* Action Buttons: New Game, Dynasty, Hall of Fame, Manager Mode */}
+      <div className="pt-4 flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3">
         <button
           onClick={onNewGame}
           className="w-full sm:w-auto px-6 py-3.5 bg-gradient-to-r from-[#22E748] to-[#16a34a] text-black font-black text-sm rounded-2xl shadow-xl hover:brightness-110 active:scale-98 transition-all flex items-center justify-center space-x-2 cursor-pointer"
@@ -124,6 +178,20 @@ export default function RetirementScreen({
           <span>Comenzar Nueva Carrera</span>
         </button>
 
+        {canPlayDynasty && (
+          <button
+            onClick={() => {
+              sound.playClick();
+              onPlayDynasty();
+            }}
+            className="w-full sm:w-auto px-6 py-3.5 bg-gradient-to-r from-violet-500 to-indigo-500 text-white font-black text-sm rounded-2xl shadow-xl hover:brightness-110 active:scale-98 transition-all flex items-center justify-center space-x-2 cursor-pointer"
+            title={`Empezás con tu heredero en el club de la estatua (+10 fama, presión mediática y desafío de superar ${totalGloryScore} pts de Gloria)`}
+          >
+            <span>🧬</span>
+            <span>Jugar como El Hijo de {player.name}</span>
+          </button>
+        )}
+
         {onOpenManagerMode && (
           <button
             onClick={() => {
@@ -131,9 +199,10 @@ export default function RetirementScreen({
               onOpenManagerMode();
             }}
             className="w-full sm:w-auto px-6 py-3.5 bg-gradient-to-r from-amber-500 to-yellow-400 text-black font-black text-sm rounded-2xl shadow-xl hover:brightness-110 active:scale-98 transition-all flex items-center justify-center space-x-2 cursor-pointer"
+            title={player.lifestyle?.includes('dueno_club_ascenso') ? 'Tu fortuna e inversión te abren el Modo DT como Presidente-DT (+45% presupuesto)' : 'Pasá al banco de suplentes como Director Técnico'}
           >
             <Briefcase className="w-4 h-4" />
-            <span>Convertirte en DT ➔</span>
+            <span>{player.lifestyle?.includes('dueno_club_ascenso') ? 'Presidente-DT 🏛️ ➔' : 'Convertirte en DT ➔'}</span>
           </button>
         )}
 

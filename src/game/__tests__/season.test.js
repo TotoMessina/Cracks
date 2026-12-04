@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { finalizeSeasonState } from '../season';
+import { getAgingProfile } from '../aging';
 import { createInitialPlayer, simulateSeasonMatches, normalizePlayer } from '../career';
 import { CLUBS, getLeague } from '../../data/clubs';
 import { deepFreeze, mockRandom } from './helpers';
@@ -31,15 +32,15 @@ describe('finalizeSeasonState', () => {
   it('winning a final adds the trophy and a highlight', () => {
     const prev = fresh();
     const { next } = finalizeSeasonState(prev, simulateSeasonMatches(prev), { wonFinal: true, tournamentName: 'Copa Argentina' });
-    expect(next.trophies.at(-1).title).toBe('Copa Argentina');
+    expect(next.trophies).toContainEqual(expect.objectContaining({ title: 'Copa Argentina', kind: 'cup' }));
     expect(next.moments.some(m => m.type === 'title' && m.text.includes('Copa Argentina'))).toBe(true);
   });
 
   it('losing a final is remembered too', () => {
     const prev = fresh();
     const { next } = finalizeSeasonState(prev, simulateSeasonMatches(prev), { wonFinal: false, tournamentName: 'Copa Argentina' });
-    expect(next.trophies).toHaveLength(0);
-    expect(next.moments.some(m => m.type === 'final_lost')).toBe(true);
+    expect(next.trophies.some(t => t.title === 'Copa Argentina')).toBe(false);
+    expect(next.moments.some(m => m.type === 'final_lost' && m.text.includes('Copa Argentina'))).toBe(true);
   });
 
   it('winning the promotion final moves the club to the top division', () => {
@@ -52,9 +53,9 @@ describe('finalizeSeasonState', () => {
     expect(next.moments.some(m => m.type === 'promotion')).toBe(true);
   });
 
-  it('retires at 38 and in Ultra mode after 2 seasons', () => {
-    const old = { ...fresh(), age: 37 };
-    expect(finalizeSeasonState(old, simulateSeasonMatches(old), {}).next.isRetired).toBe(true);
+  it('retires at the position limit and in Ultra mode after 2 seasons', () => {
+    const old = { ...fresh(), age: getAgingProfile('delantero').lastAge - 1 };
+    expect(finalizeSeasonState(old, simulateSeasonMatches(old), {}).next).toMatchObject({ isRetired: true, retirementReason: 'age' });
 
     let ultra = fresh({ gameMode: 'ultra' });
     ultra = finalizeSeasonState(ultra, simulateSeasonMatches(ultra), {}).next;

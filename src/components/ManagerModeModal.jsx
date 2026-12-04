@@ -2,13 +2,18 @@ import React, { useState, useEffect, useRef } from 'react';
 import confetti from 'canvas-confetti';
 import { Briefcase, Trophy, Play, X, RotateCcw, AlertTriangle, Star } from 'lucide-react';
 import { sound } from '../utils/audio';
-import { getManagerCareer, saveManagerCareer } from '../utils/storage';
+import { getManagerCareer, saveManagerCareer, getHallOfFameLegends } from '../utils/storage';
 import ClubShield from './ClubShield';
+import ManagerFinalMinigame from './minigames/ManagerFinalMinigame';
 import {
   DT_STYLES, FORMATIONS, APPROACHES, CABALAS,
   createManager, normalizeManager, simulateManagerSeason, applyManagerSeason,
-  signWithClub, getDtClubs, getDtLeagues, getPrestige, getLeagueLabel, getTactics,
+  finalizeManagerFinals, signWithClub, getDtClubs, getDtLeagues, getPrestige,
+  getLeagueLabel, getTactics, squadSummary, generateManagerMarket, signManagerTransfer,
+  sellManagerPlayer, swapBenchPlayer, evaluateClubFinances, promoteAcademyProspect,
+  loanOutProspect, signNationalTeam, leaveNationalTeam,
 } from '../game/manager';
+import { CLUBS } from '../data/clubs';
 
 function clearManagerSave() {
   try { localStorage.removeItem('el_idolo_manager_career_v1'); } catch { /* ignore */ }
@@ -22,19 +27,41 @@ const VERDICT = {
 };
 
 export default function ManagerModeModal({ initialDtName = 'El Míster', legacy = null, onClose }) {
+  const effectiveLegacy = legacy || (() => {
+    const hof = getHallOfFameLegends()[0];
+    if (!hof) return null;
+    const club = CLUBS.find(c => c.name === hof.finalClub);
+    return {
+      clubId: club?.id || null,
+      clubName: hof.finalClub || null,
+      fame: hof.hasStatue ? 80 : 40,
+      hasStatue: Boolean(hof.hasStatue),
+      playerName: hof.name,
+      trophiesCount: hof.trophiesCount || 0,
+      coachingCourse: Boolean(hof.coachingCourse),
+      projectBudget: hof.projectBudget || 0,
+      projectPrestige: hof.projectPrestige || 0,
+      youthAcademy: Boolean(hof.youthAcademy),
+      projectNames: hof.projectNames || [],
+    };
+  })();
+
   const [manager, setManager] = useState(() => normalizeManager(getManagerCareer()));
+  const [hubTab, setHubTab] = useState('temporada'); // 'temporada' | 'plantel' | 'mercado'
   const [setup, setSetup] = useState(() => ({
-    name: `DT ${initialDtName}`,
+    name: `DT ${effectiveLegacy?.playerName || initialDtName}`,
     style: 'lirico',
     cabala: 'traje_negro',
-    clubId: legacy?.clubId && getDtClubs().some(c => c.id === legacy.clubId) ? legacy.clubId : 1001,
+    clubId: effectiveLegacy?.clubId && getDtClubs().some(c => c.id === effectiveLegacy.clubId) ? effectiveLegacy.clubId : 1001,
   }));
   const [setupLeague, setSetupLeague] = useState(() => {
-    const legacyClub = legacy?.clubId ? getDtClubs().find(c => c.id === legacy.clubId) : null;
+    const legacyClub = effectiveLegacy?.clubId ? getDtClubs().find(c => c.id === effectiveLegacy.clubId) : null;
     return legacyClub?.league || 'arg_ascenso';
   });
   const [isSimulating, setIsSimulating] = useState(false);
   const [seasonLog, setSeasonLog] = useState(null);
+  const [pendingFinalState, setPendingFinalState] = useState(null); // { result, index, outcomes }
+  const [marketNotice, setMarketNotice] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const timerRef = useRef(null);
 
@@ -46,31 +73,123 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
   };
 
   const clubs = [...getDtClubs(setupLeague)].sort((a, b) => b.reputation - a.reputation);
-  const startPrestige = getPrestige(createManager({ clubId: 1001, legacy }));
+  const startPrestige = getPrestige(createManager({ clubId: 1001, legacy: effectiveLegacy }));
 
   const handleStart = () => {
     sound.playWhistle();
-    commit(createManager({ ...setup, legacy }));
+    commit(createManager({ ...setup, legacy: effectiveLegacy }));
+  };
+
+  const finishSeasonResult = (result) => {
+    const next = applyManagerSeason(manager, result);
+    commit(next);
+    setSeasonLog(result);
+    setPendingFinalState(null);
+    if (result.titles.length) {
+      sound.playFanfare();
+      confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
+    } else if (result.verdict === 'fired') {
+      sound.playBuzzer();
+    }
   };
 
   const handleSimulate = () => {
-    if (!manager || isSimulating || manager.fired) return;
+    if (!manager || isSimulating || manager.fired || pendingFinalState) return;
     sound.playWhistle();
     setIsSimulating(true);
     setSeasonLog(null);
+    setMarketNotice(null);
     timerRef.current = setTimeout(() => {
-      const result = simulateManagerSeason(manager);
-      const next = applyManagerSeason(manager, result);
-      commit(next);
-      setSeasonLog(result);
+      const result = simulateManagerSeason(manager, { deferFinals: true });
       setIsSimulating(false);
-      if (result.titles.length) {
-        sound.playFanfare();
-        confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
-      } else if (result.verdict === 'fired') {
-        sound.playBuzzer();
+      if (result.pendingFinals?.length > 0) {
+        setPendingFinalState({ result, index: 0, outcomes: [] });
+        return;
       }
+      finishSeasonResult(result);
     }, 900);
+  };
+
+  const handleFinalOutcome = (outcome) => {
+    if (!pendingFinalState) return;
+    const outcomes = [...pendingFinalState.outcomes, outcome];
+    const nextIdx = pendingFinalState.index + 1;
+    if (nextIdx < pendingFinalState.result.pendingFinals.length) {
+      setPendingFinalState({ ...pendingFinalState, index: nextIdx, outcomes });
+      return;
+    }
+    const resolved = finalizeManagerFinals(manager, pendingFinalState.result, outcomes);
+    finishSeasonResult(resolved);
+  };
+
+  const handleSignPlayer = (targetId) => {
+    const res = signManagerTransfer(manager, targetId);
+    if (!res.ok) {
+      sound.playBuzzer();
+      return;
+    }
+    sound.playCoin();
+    commit(res.manager);
+    setMarketNotice(`✅ Llegó ${res.signed.name} (${res.signed.role} ${res.signed.ovr}) en lugar de ${res.replaced.name}.`);
+  };
+
+  const handleSellPlayer = (offerId, withResaleClause = false) => {
+    const res = sellManagerPlayer(manager, offerId, { withResaleClause });
+    if (!res.ok) return;
+    sound.playCoin();
+    commit(res.manager);
+    setMarketNotice(
+      `💰 Vendiste a ${res.sold.name} por $${res.amount.toLocaleString('es-AR')}${withResaleClause ? ' (+20% de futura venta)' : ''}. Subió ${res.promoted.name} desde el banco.`,
+    );
+  };
+
+  const handlePromoteProspect = (prospectId) => {
+    const res = promoteAcademyProspect(manager, prospectId);
+    if (!res.ok) return;
+    sound.playWhistle();
+    commit(res.manager);
+  };
+
+  const handleLoanProspect = (prospectId) => {
+    const res = loanOutProspect(manager, prospectId);
+    if (!res.ok) return;
+    sound.playClick();
+    commit(res.manager);
+  };
+
+  const handleSignNational = (countryId) => {
+    sound.playTrophy();
+    commit(signNationalTeam(manager, countryId));
+  };
+
+  const handleLeaveNational = () => {
+    sound.playClick();
+    commit(leaveNationalTeam(manager));
+  };
+
+  const handleSwapBench = (benchPlayer) => {
+    const sameRole = (manager.squad || []).filter(p => p.role === benchPlayer.role).sort((a, b) => a.ovr - b.ovr);
+    const starter = sameRole[0] || [...(manager.squad || [])].sort((a, b) => a.ovr - b.ovr)[0];
+    if (!starter) return;
+    const res = swapBenchPlayer(manager, starter.id, benchPlayer.id);
+    if (!res.ok) return;
+    sound.playClick();
+    commit(res.manager);
+  };
+
+  const handleRefreshMarket = () => {
+    const cost = 150000;
+    if (!manager || (manager.budget || 0) < cost) {
+      sound.playBuzzer();
+      return;
+    }
+    sound.playClick();
+    commit({
+      ...manager,
+      budget: manager.budget - cost,
+      marketTargets: generateManagerMarket(manager),
+    });
+    setMarketNotice('🔎 Ojeadores enviaron 4 nuevos objetivos al mercado.');
   };
 
   const handleSign = (clubId) => {
@@ -90,6 +209,7 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
   const updateTactic = (key, value) => commit({ ...manager, [key]: value });
 
   const tactics = manager ? getTactics(manager) : null;
+  const finances = manager ? evaluateClubFinances(manager) : null;
 
   return (
     <div className="fixed inset-0 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50 animate-fadeIn">
@@ -111,12 +231,21 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
           {!manager ? (
             /* ---------- SETUP ---------- */
             <div className="space-y-5">
-              {legacy && (
+              {effectiveLegacy && (
                 <div className="p-3 rounded-xl border border-[#F6B40E]/40 bg-[#F6B40E]/10 text-xs text-amber-200 flex gap-2">
                   <Star className="w-4 h-4 flex-shrink-0 text-[#F6B40E]" />
                   <span>
                     Tu carrera como jugador pesa: arrancás con más prestigio
-                    {legacy.clubName ? <> y en <strong>{legacy.clubName}</strong> la hinchada te banca (+3 de poder dirigiendo ahí)</> : null}.
+                    {effectiveLegacy.clubName ? <> y en <strong>{effectiveLegacy.clubName}</strong> {effectiveLegacy.hasStatue ? `conservan el monumento de ${effectiveLegacy.playerName || 'tu leyenda'}` : 'la hinchada te banca'} (+3 de poder dirigiendo ahí)</> : null}.
+                    {effectiveLegacy.coachingCourse && <span className="mt-1 block">El curso de DT te da +3 de prestigio durante tus primeras dos temporadas.</span>}
+                    {(effectiveLegacy.projectBudget > 0 || effectiveLegacy.projectPrestige > 0 || effectiveLegacy.youthAcademy) && (
+                      <span className="mt-1 block">
+                        Proyectos post-retiro:
+                        {effectiveLegacy.projectBudget > 0 ? ` +$${effectiveLegacy.projectBudget.toLocaleString('es-AR')} de presupuesto` : ''}
+                        {effectiveLegacy.projectPrestige > 0 ? ` +${effectiveLegacy.projectPrestige} de prestigio` : ''}
+                        {effectiveLegacy.youthAcademy ? ' · juvenil con +2 OVR en el plantel' : ''}.
+                      </span>
+                    )}
                   </span>
                 </div>
               )}
@@ -179,7 +308,7 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
                 </select>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-64 overflow-y-auto pr-1">
                   {clubs.map(club => {
-                    const locked = club.reputation > startPrestige + 4 && club.id !== legacy?.clubId;
+                    const locked = club.reputation > startPrestige + 4 && club.id !== effectiveLegacy?.clubId;
                     const selected = setup.clubId === club.id;
                     return (
                       <button
@@ -248,11 +377,250 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
                   <div className="flex gap-1.5 flex-wrap">
                     <span className={`chip ${tactics.att >= 0 ? 'chip-up' : 'chip-down'}`}>ATQ {tactics.att >= 0 ? '+' : ''}{tactics.att}</span>
                     <span className={`chip ${tactics.def >= 0 ? 'chip-up' : 'chip-down'}`}>DEF {tactics.def >= 0 ? '+' : ''}{tactics.def}</span>
-                    {tactics.legacyHome > 0 && <span className="chip chip-gold">Hinchada +3</span>}
+                    {tactics.squadBonus !== 0 && <span className={`chip ${tactics.squadBonus > 0 ? 'chip-up' : 'chip-down'}`}>Plantel {tactics.squadBonus > 0 ? `+${tactics.squadBonus}` : tactics.squadBonus}</span>}
+                    {tactics.legacyHome > 0 && <span className="chip chip-gold">🗽 Monumento +3</span>}
+                    {manager.legacy?.isClubOwner && <span className="chip chip-gold">🏛️ Presidente-DT</span>}
+                    {manager.nationalTeam && (
+                      <span className="chip bg-sky-500/15 border-sky-400/40 text-sky-200 inline-flex items-center gap-1.5">
+                        {manager.nationalTeam.flag} {manager.nationalTeam.name} ({manager.nationalTeam.teamOvr})
+                        <button type="button" onClick={handleLeaveNational} className="text-[9px] text-red-300 hover:text-white underline cursor-pointer ml-1">
+                          Dejar
+                        </button>
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
+              {/* Hub Tabs: Season | Squad (11) | Transfer Market */}
+              <div className="segmented">
+                {[
+                  { id: 'temporada', label: '🏟️ Temporada' },
+                  { id: 'plantel', label: `👥 Plantel (OVR ${squadSummary(manager.squad).avgOvr})` },
+                  { id: 'mercado', label: `💸 Fichajes ($${((manager.budget || 0) / 1000000).toLocaleString('es-AR', { maximumFractionDigits: 1 })}M)` },
+                ].map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => { sound.playClick(); setHubTab(t.id); }}
+                    className={hubTab === t.id ? 'is-active' : ''}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {pendingFinalState ? (
+                <ManagerFinalMinigame
+                  key={pendingFinalState.index}
+                  manager={manager}
+                  pendingFinal={pendingFinalState.result.pendingFinals[pendingFinalState.index]}
+                  onDone={handleFinalOutcome}
+                />
+              ) : hubTab === 'plantel' ? (
+                <div className="space-y-3 animate-fadeIn">
+                  {manager.legacy?.hasStatue && manager.legacy.clubId === manager.club.id && (
+                    <div className="p-3 rounded-xl border border-[#F6B40E]/40 bg-[#F6B40E]/10 text-xs text-amber-200 flex items-center gap-2">
+                      <span className="text-xl">🗽</span>
+                      <span>
+                        <strong>Monumento en el club:</strong> la estatua de <strong>{manager.legacy.playerName || 'tu leyenda'}</strong> ({manager.legacy.trophiesCount || 0} títulos) vigila la entrada del estadio.
+                      </span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="stat-tile"><span className="text-[9px] uppercase text-gray-400 font-bold block">OVR Promedio</span><span className="text-lg font-black font-mono text-[#22E748]">{squadSummary(manager.squad).avgOvr}</span></div>
+                    <div className="stat-tile"><span className="text-[9px] uppercase text-gray-400 font-bold block">Ataque XI</span><span className="text-lg font-black font-mono text-white">{squadSummary(manager.squad).avgAtt}</span></div>
+                    <div className="stat-tile"><span className="text-[9px] uppercase text-gray-400 font-bold block">Defensa XI</span><span className="text-lg font-black font-mono text-white">{squadSummary(manager.squad).avgDef}</span></div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(manager.squad || []).map(p => (
+                      <div key={p.id} className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${p.isHeir ? 'bg-violet-950/30 border-violet-400/40' : 'bg-black/35 border-white/10'}`}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-white/10 text-[#22E748] w-9 text-center shrink-0">{p.role}</span>
+                          <span className="font-bold text-white truncate">{p.name}</span>
+                          {p.isHeir && <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-400/30 shrink-0">🧬 Heredero</span>}
+                          <span className="text-[10px] text-gray-400 font-mono shrink-0">{p.age}a</span>
+                        </div>
+                        <div className="flex items-center gap-2 font-mono text-[11px] shrink-0">
+                          <span className="text-gray-400">ATQ {p.att} · DEF {p.def}</span>
+                          <span className="font-black text-[#22E748] px-1.5 py-0.5 rounded bg-[#22E748]/10">{p.ovr}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {(manager.bench || []).length > 0 && (
+                    <div className="pt-2 space-y-1.5">
+                      <span className="text-[10px] uppercase font-black text-gray-400 block">Banco de suplentes ({manager.bench.length})</span>
+                      {manager.bench.map(b => (
+                        <div key={b.id} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-black/25 border border-white/5 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-white/5 text-sky-300 w-9 text-center shrink-0">{b.role}</span>
+                            <span className="font-bold text-gray-200 truncate">{b.name}</span>
+                            <span className="text-[10px] text-gray-500 font-mono shrink-0">{b.age}a</span>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[11px] font-black text-sky-300">{b.ovr}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleSwapBench(b)}
+                              className="px-2 py-0.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-gray-200 cursor-pointer"
+                              title="Subirlo al 11 titular por el de menor OVR en su puesto"
+                            >
+                              ↑ Titular
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {(manager.academyProspects?.length > 0 || manager.loanedOut?.length > 0) && (
+                    <div className="pt-2 space-y-2 border-t border-white/10">
+                      <span className="text-[10px] uppercase font-black text-emerald-300 block">
+                        🌱 Inferiores y Préstamos ({manager.academyProspects?.length || 0} pibes · {manager.loanedOut?.length || 0} a préstamo)
+                      </span>
+                      {(manager.academyProspects || []).map(p => (
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-emerald-950/20 border border-emerald-500/20 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 w-9 text-center shrink-0">{p.role}</span>
+                            <span className="font-bold text-white truncate">{p.name}</span>
+                            <span className="text-[10px] text-gray-400 font-mono">{p.age}a · Pot {p.potential}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono text-[11px] font-black text-[#22E748]">{p.ovr}</span>
+                            <button
+                              type="button"
+                              onClick={() => handlePromoteProspect(p.id)}
+                              className="px-2 py-0.5 rounded-lg bg-[#22E748]/20 hover:bg-[#22E748]/30 border border-[#22E748]/40 text-[10px] font-bold text-[#22E748] cursor-pointer"
+                            >
+                              ↑ Banco
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleLoanProspect(p.id)}
+                              className="px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[10px] font-bold text-sky-200 cursor-pointer"
+                              title="Cederlo 1 año para que vuelva con +3 a +5 OVR"
+                            >
+                              ✈️ Préstamo
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {(manager.loanedOut || []).map(p => (
+                        <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-1 rounded-xl bg-sky-950/20 border border-sky-500/20 text-[11px]">
+                          <span className="text-sky-200 font-semibold truncate">✈️ {p.name} ({p.role} {p.ovr}) → a préstamo en {p.loanClub}</span>
+                          <span className="text-gray-400 font-mono shrink-0">Vuelve próximo año</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : hubTab === 'mercado' ? (
+                <div className="space-y-3 animate-fadeIn">
+                  <div className="p-3 rounded-xl bg-black/40 border border-white/10 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] uppercase font-black text-emerald-300 block">Presupuesto de fichajes</span>
+                        <span className="text-lg font-black font-mono text-[#22E748]">${(manager.budget || 0).toLocaleString('es-AR')}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={(manager.budget || 0) < 150000}
+                        onClick={handleRefreshMarket}
+                        className="px-3 py-1.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 disabled:opacity-40 text-[11px] font-bold text-gray-200 cursor-pointer"
+                      >
+                        🔎 Renovar ojeo ($150 mil)
+                      </button>
+                    </div>
+                    {finances && (
+                      <div className="pt-2 border-t border-white/10 flex flex-wrap gap-3 text-[10px] font-mono text-gray-300">
+                        <span>Ingresos: <strong className="text-emerald-300">+${finances.revenue.toLocaleString('es-AR')}/año</strong></span>
+                        <span>Salarios: <strong className="text-red-300">−${finances.wageBill.toLocaleString('es-AR')}/año</strong></span>
+                        <span>Balance: <strong className={finances.netBalance >= 0 ? 'text-[#22E748]' : 'text-amber-300'}>{finances.netBalance >= 0 ? '+' : '−'}${Math.abs(finances.netBalance).toLocaleString('es-AR')}</strong></span>
+                        {finances.resaleCount > 0 && (
+                          <span className="text-amber-200">📈 {finances.resaleCount} cláusula(s) futura venta (~+${finances.potentialResaleValue.toLocaleString('es-AR')})</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {marketNotice && (
+                    <p className="text-xs font-bold text-[#22E748] bg-[#22E748]/10 border border-[#22E748]/30 rounded-xl px-3 py-2">{marketNotice}</p>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(manager.marketTargets || []).map(t => {
+                      const sameRole = (manager.squad || []).filter(p => p.role === t.role).sort((a, b) => a.ovr - b.ovr);
+                      const weakest = sameRole[0];
+                      const canBuy = (manager.budget || 0) >= t.price && !manager.fired;
+                      return (
+                        <div key={t.id} className="p-3 rounded-xl bg-black/35 border border-white/10 flex flex-col justify-between gap-2">
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-black text-white truncate">{t.name}</span>
+                              <span className="text-[10px] font-black font-mono px-1.5 py-0.5 rounded bg-[#22E748]/15 text-[#22E748]">{t.role} {t.ovr}</span>
+                            </div>
+                            <span className="text-[10px] text-gray-400 block mt-0.5">{t.age} años · {t.fromClub} · ATQ {t.att} / DEF {t.def}</span>
+                            {weakest && (
+                              <span className="text-[10px] text-sky-300 block mt-1">
+                                Reemplaza a {weakest.name} ({weakest.ovr} → {t.ovr})
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+                            <span className="text-xs font-mono font-black text-amber-300">${t.price.toLocaleString('es-AR')}</span>
+                            <button
+                              type="button"
+                              disabled={!canBuy}
+                              onClick={() => handleSignPlayer(t.id)}
+                              className={`px-3 py-1 rounded-lg text-[11px] font-black ${
+                                canBuy ? 'bg-[#22E748] hover:brightness-110 text-black cursor-pointer' : 'bg-gray-800 text-gray-500 cursor-not-allowed'
+                              }`}
+                            >
+                              Fichar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(manager.marketTargets || []).length === 0 && (
+                      <p className="text-xs text-gray-400 col-span-2 text-center py-4">Ya fichaste a todos los objetivos de esta ventana.</p>
+                    )}
+                  </div>
+                  {(manager.saleOffers || []).length > 0 && (
+                    <div className="pt-2 space-y-2">
+                      <span className="text-[10px] uppercase font-black text-amber-300 block">Ofertas recibidas por tus figuras</span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {manager.saleOffers.map(o => (
+                          <div key={o.id} className="p-3 rounded-xl bg-amber-950/15 border border-amber-400/30 space-y-2">
+                            <div className="min-w-0">
+                              <span className="text-xs font-black text-white block truncate">{o.playerName} ({o.role} {o.ovr})</span>
+                              <span className="text-[10px] text-gray-400 block truncate">{o.buyerName} ofrece ${o.amount.toLocaleString('es-AR')}</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                disabled={manager.fired}
+                                onClick={() => handleSellPlayer(o.id, false)}
+                                className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-black font-black text-[10.5px] cursor-pointer"
+                              >
+                                Vender 100%
+                              </button>
+                              <button
+                                type="button"
+                                disabled={manager.fired}
+                                onClick={() => handleSellPlayer(o.id, true)}
+                                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-amber-200 font-bold text-[10.5px] cursor-pointer"
+                                title="Cobrás 85% ahora y retenés 20% de futura venta para el próximo año"
+                              >
+                                85% + 20% futura venta
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
               {manager.fired ? (
                 <div className="p-4 rounded-2xl border border-red-500/40 bg-red-500/10 text-center text-sm text-red-200 font-bold flex items-center justify-center gap-2">
                   <AlertTriangle className="w-4 h-4" /> Te echaron de {manager.club.name}. Elegí una de las ofertas de abajo.
@@ -299,6 +667,14 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
                       {seasonLog.cup.won
                         ? `🏆 ¡GANASTE LA ${seasonLog.cup.name.toUpperCase()}!`
                         : `${seasonLog.cup.name}: ${seasonLog.cup.reached === 'Final' ? 'perdiste la final' : `afuera en ${seasonLog.cup.reached.toLowerCase()}`}${seasonLog.cup.eliminatedBy ? ` (${seasonLog.cup.eliminatedBy})` : ''}.`}
+                    </div>
+                  )}
+                  {seasonLog.national && (
+                    <div className={`p-3 rounded-xl border text-xs font-bold text-center ${seasonLog.national.won ? 'bg-sky-500/20 border-sky-400/50 text-sky-200' : 'bg-sky-950/30 border-sky-500/30 text-sky-200'}`}>
+                      {seasonLog.national.flag} {seasonLog.national.name} · {seasonLog.national.tournamentName}:{' '}
+                      {seasonLog.national.won
+                        ? '🏆 ¡CAMPEÓN INTERNACIONAL!'
+                        : `${seasonLog.national.reached}${seasonLog.national.eliminatedBy ? ` (ante ${seasonLog.national.eliminatedBy})` : ''}`}
                     </div>
                   )}
 
@@ -371,6 +747,30 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
                 </div>
               )}
 
+              {manager.nationalOffers?.length > 0 && !manager.nationalTeam && !manager.fired && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-black uppercase text-sky-300">
+                    🌍 Selecciones que te buscan como DT (doble cargo)
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {manager.nationalOffers.map(nt => (
+                      <button
+                        key={nt.countryId}
+                        type="button"
+                        onClick={() => handleSignNational(nt.countryId)}
+                        className="p-3 rounded-xl border border-sky-500/30 bg-sky-950/20 hover:border-sky-400 flex items-center justify-between gap-3 text-left cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-sm font-black text-white block truncate">{nt.flag} {nt.name}</span>
+                          <span className="text-[10px] text-gray-400 font-mono">Nivel selección {nt.teamOvr}</span>
+                        </div>
+                        <span className="text-xs font-black text-sky-300 shrink-0">Asumir ➔</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {manager.trophyNames.length > 0 && (
                 <div className="bg-black/30 border border-white/5 rounded-2xl p-4">
                   <h4 className="text-xs font-black uppercase text-amber-400 mb-2 flex items-center gap-1.5">
@@ -383,16 +783,30 @@ export default function ManagerModeModal({ initialDtName = 'El Míster', legacy 
               )}
 
               {manager.history.length > 0 && (
-                <details className="bg-black/30 border border-white/5 rounded-2xl p-4">
-                  <summary className="text-xs font-black uppercase text-gray-400 cursor-pointer">Historial ({manager.history.length} temporadas)</summary>
-                  <ul className="mt-2 space-y-1 text-xs text-gray-300 font-mono">
+                <details className="bg-black/30 border border-white/5 rounded-2xl p-4" open={manager.history.length <= 3}>
+                  <summary className="text-xs font-black uppercase text-gray-300 cursor-pointer flex items-center justify-between">
+                    <span>Historial año a año ({manager.history.length})</span>
+                    <span className="text-[10px] font-mono text-gray-500">{manager.wins}G · {manager.draws}E · {manager.losses}P</span>
+                  </summary>
+                  <ul className="mt-2.5 space-y-1.5 text-xs">
                     {manager.history.map((h, i) => (
-                      <li key={i}>
-                        {h.year} · {h.club} · {h.position ? `${h.position}° · ` : ''}{h.points} pts{h.isChampion ? ' · 🏆' : ''}{h.cup?.won ? ' · 🏆 Copa' : ''}
+                      <li key={i} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-black/35 border border-white/5">
+                        <span className="text-white font-bold truncate">
+                          <span className="font-mono text-gray-400 mr-1.5">{h.year}</span>
+                          {h.club}
+                        </span>
+                        <span className="text-[11px] font-mono text-gray-300 shrink-0">
+                          {h.position ? `${h.position}° · ` : ''}{h.points} pts
+                          {h.wins !== undefined ? ` (${h.wins}-${h.draws}-${h.losses})` : ''}
+                          {h.isChampion ? ' 🏆' : ''}
+                          {h.cup?.won ? ' 🌎🏆' : ''}
+                        </span>
                       </li>
                     ))}
                   </ul>
                 </details>
+              )}
+                </>
               )}
             </div>
           )}

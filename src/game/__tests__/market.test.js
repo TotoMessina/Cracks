@@ -1,10 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   createInitialPlayer, normalizePlayer, getPlayerOverall, makeContract,
-  canGoOnLoan, generateLoanOffers, generateOffseasonMarket,
+  canGoOnLoan, generateLoanOffers, generateOffseasonMarket, generateTransferOffers,
+  canRequestTransfer, discountedClause, requestTransfer,
   negotiateOffer, negotiationOdds, offerSignsContract, offerMaxYears,
 } from '../career';
-import { CLUBS, findClub } from '../../data/clubs';
+import { CLUBS, findClub, getLeague } from '../../data/clubs';
+
+afterEach(() => vi.restoreAllMocks());
 
 // A 18-year-old far below a giant (Real Madrid-like: the top club of the world)
 const bigClub = () => [...CLUBS].sort((a, b) => b.reputation - a.reputation)[0];
@@ -141,5 +144,101 @@ describe('contract negotiation', () => {
 
   it('findClub still finds the clubs used here', () => {
     expect(findClub(451)).toBeTruthy();
+  });
+});
+
+describe('transfer request, directives and precontracts', () => {
+  const starUnderContract = (over = {}) => {
+    const p = createInitialPlayer({ initialClubId: 1001, country: 'ar' });
+    Object.keys(p.stats).forEach(k => { p.stats[k] = 84; });
+    return normalizePlayer({
+      ...p,
+      age: 23,
+      offseasonStep: null,
+      managerRelationship: 70,
+      idolatry: 40,
+      agent: 'super',
+      contract: makeContract(200000, 4),
+      ...over,
+    });
+  };
+
+  it('requestTransfer lowers coach relationship and idolatry and unlocks discounted clause offers', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99); // normal RNG would not pay clause
+    const base = starUnderContract();
+    expect(canRequestTransfer(base)).toBe(true);
+    expect(generateOffseasonMarket(base)).toBeNull();
+
+    const demanded = requestTransfer(base);
+    expect(demanded.managerRelationship).toBe(55);
+    expect(demanded.idolatry).toBe(32);
+    expect(demanded.flags.transferRequested).toBe(true);
+    expect(canRequestTransfer(demanded)).toBe(false);
+
+    const market = generateOffseasonMarket(demanded);
+    expect(market).toBeTruthy();
+    const listed = market.offers.filter(o => o.transferListed);
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed[0].paysClause).toBe(true);
+    expect(listed[0].clausePaid).toBe(discountedClause(base.contract));
+    expect(listed[0].clausePaid).toBeLessThan(base.contract.releaseClause);
+  });
+
+  it('cannot request transfer as free agent or mid-season', () => {
+    const p = starUnderContract();
+    expect(canRequestTransfer({ ...p, contract: { ...p.contract, yearsLeft: 0 } })).toBe(false);
+    expect(canRequestTransfer({ ...p, seasonInProgress: { results: [{}] } })).toBe(false);
+  });
+
+  it('agentDirective biases offers toward Europe, money, or a former club', () => {
+    const p = starUnderContract({
+      currentClub: findClub(451),
+      agentDirective: 'europe',
+    });
+    const euOffers = generateTransferOffers(p).filter(o => !o.isRenewal && !o.isRival && !o.fromAgent);
+    expect(euOffers.length).toBeGreaterThan(0);
+    expect(getLeague(euOffers[0].club.league).continent).toBe('eu');
+
+    const richOffers = generateTransferOffers({ ...p, agentDirective: 'money' }).filter(o => !o.isRenewal && !o.isRival && !o.fromAgent);
+    expect(getLeague(richOffers[0].club.league).salaryMult).toBeGreaterThanOrEqual(1.5);
+
+    const homecoming = starUnderContract({
+      currentClub: findClub(5001),
+      agentDirective: 'homecoming',
+      clubHistory: [
+        { clubId: 1001, clubName: 'Chacarita Juniors', seasons: 3, goals: 40, matches: 90, cleanSheets: 0, titles: 1, maxIdolatry: 70, leftAsRival: false },
+        { clubId: 5002, clubName: 'FC Barcelona', seasons: 1, goals: 5, matches: 20, cleanSheets: 0, titles: 0, maxIdolatry: 10, leftAsRival: true },
+        { clubId: 5001, clubName: 'Real Madrid', seasons: 2, goals: 30, matches: 70, cleanSheets: 0, titles: 2, maxIdolatry: 65, leftAsRival: false },
+      ],
+    });
+    const homeOffers = generateTransferOffers(homecoming).filter(o => !o.isRenewal && !o.isRival);
+    expect(homeOffers.some(o => o.club.id === 1001 && o.isHomecoming)).toBe(true);
+    expect(homeOffers.some(o => o.club.id === 5002)).toBe(false);
+  });
+
+  it('with 1 year left, bigger clubs tempt stars with precontracts and execute them at contract end', () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    const p = starUnderContract({
+      contract: { ...makeContract(200000, 3), yearsLeft: 1 },
+    });
+    const market = generateOffseasonMarket(p);
+    expect(market).toBeTruthy();
+    const pre = market.offers.filter(o => o.isPrecontract);
+    expect(pre.length).toBeGreaterThan(0);
+    expect(offerSignsContract(pre[0])).toBe(true);
+    expect(pre[0].paysClause).toBe(false);
+
+    // Once contract expires with an agreed precontract, arrival offer is ready
+    const arriving = normalizePlayer({
+      ...p,
+      contract: { ...p.contract, yearsLeft: 0 },
+      precontract: { club: pre[0].club, salary: pre[0].salary, years: 4, terms: { release: 'normal', bonus: 'fijo', resale: 'no' }, shirtNumber: 9 },
+    });
+    const arrivalMarket = generateOffseasonMarket(arriving);
+    expect(arrivalMarket.precontractArrival).toBe(true);
+    expect(arrivalMarket.offers).toHaveLength(1);
+    expect(arrivalMarket.offers[0].isPrecontractArrival).toBe(true);
+    expect(arrivalMarket.offers[0].club.id).toBe(pre[0].club.id);
+    expect(offerSignsContract(arrivalMarket.offers[0])).toBe(false);
   });
 });

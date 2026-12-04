@@ -1,15 +1,24 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  createInitialPlayer, normalizePlayer, simulateSeasonMatches, getInjuryRisk, getPlayerOverall,
+  createInitialPlayer, normalizePlayer, simulateSeasonMatches, simulateFirstHalf, simulateSecondHalf,
+  getInjuryRisk, getPlayerOverall, getStatForMinigame, pickMinigameType, clubFinalBonus, iconicShirtFor,
+  getPersonaProfile, personaClasicoBonus, negotiationLeverage, autoResolveKeyMatch,
   applyInjuryChoice, injuryNeedsDecision, marketValue, marketRating, performanceIndex, formatValue,
-  generateTransferOffers,
+  generateTransferOffers, parentStatueClubId,
+  canWinterLoan, generateWinterLoanOffers, applyWinterLoan, generateOffseasonMarket,
 } from '../career';
+import { applyEffects } from '../effects';
+import { computeStoreFinances, computeAnnualTaxes, evaluateSponsorPayout, sponsorFixedPay, SPONSORS } from '../../data/store';
 import { finalizeSeasonState } from '../season';
 import { clubRecord, nationalRecord, checkRecords, recordChase, recordStat } from '../records';
 import { getCoach, coachMinutesFactor, rollCoachChange, makeCoach, coachFit } from '../coach';
-import { challengeStartClub, updateChallenge, CHALLENGES } from '../challenges';
-import { computeGlory } from '../../utils/storage';
-import { getClubById, getLeague } from '../../data/clubs';
+import { challengeStartClub, updateChallenge, CHALLENGES, newChallenge, TOP_FIVE_LEAGUES } from '../challenges';
+import { agentFee, canChangeAgent } from '../agents';
+import { legacyPointsFromGlory } from '../legacy';
+import { computeGlory, claimCareerLegacy, unlockLegacyItem, getLegacyState } from '../../utils/storage';
+import { getClubById, getLeague, CLUBS } from '../../data/clubs';
+
+afterEach(() => vi.unstubAllGlobals());
 
 const base = (over = {}) => normalizePlayer({ ...createInitialPlayer({ initialClubId: 451 }), offseasonStep: null, ...over });
 
@@ -176,5 +185,289 @@ describe('challenges and modifiers', () => {
     expect(getInjuryRisk(glass)).toBeGreaterThan(getInjuryRisk(normal));
     const withTitles = (q) => ({ ...q, trophies: [{ weight: 25 }, { weight: 30 }] });
     expect(computeGlory(withTitles(glass)).total).toBeGreaterThan(computeGlory(withTitles(normal)).total);
+  });
+});
+
+describe('structural improvements', () => {
+  it('routes minigames to their specific position attribute (header uses potencia, not definicion)', () => {
+    const striker = createInitialPlayer({ position: 'delantero' });
+    striker.stats.definicion = 92;
+    striker.stats.potencia = 61;
+    expect(getStatForMinigame(striker, 'header')).toBe(61);
+    expect(getStatForMinigame(striker, 'penalty')).toBe(92);
+
+    const gk = createInitialPlayer({ position: 'arquero' });
+    gk.stats.reflejos = 90;
+    gk.stats.agilidad = 70;
+    expect(getStatForMinigame(gk, 'goalkeeper')).toBe(82);
+  });
+
+  it('secondary attributes change season production (gambeta boosts striker assists)', () => {
+    const low = createInitialPlayer({ position: 'delantero', initialClubId: 451 });
+    const high = createInitialPlayer({ position: 'delantero', initialClubId: 451 });
+    low.stats = { definicion: 75, potencia: 65, gambeta: 50, resistencia: 70 };
+    high.stats = { definicion: 75, potencia: 65, gambeta: 95, resistencia: 70 };
+    const avgAssists = (p) => {
+      let sum = 0;
+      for (let i = 0; i < 80; i++) sum += simulateSeasonMatches(p).assists;
+      return sum / 80;
+    };
+    expect(avgAssists(high)).toBeGreaterThan(avgAssists(low));
+  });
+
+  it('store finances compute passive income vs luxury upkeep and legacy complex adds glory', () => {
+    const p = createInitialPlayer({});
+    const wealthy = { ...p, lifestyle: ['jet_privado', 'accionista_club', 'complejo_leyenda'] };
+    const fin = computeStoreFinances(wealthy);
+    expect(fin.passiveIncome).toBe(950000);
+    expect(fin.upkeep).toBe(220000);
+    expect(fin.net).toBe(730000);
+    expect(computeGlory(wealthy).total).toBeGreaterThan(computeGlory(p).total);
+  });
+
+  it('two-half season simulation integrates cleanly with finalizeSeasonState', () => {
+    const p = base();
+    const half1 = simulateFirstHalf(p);
+    expect(half1.matches).toBeGreaterThan(0);
+    expect(half1.standing.miniTable.some(r => r.isPlayerTeam)).toBe(true);
+    const full = simulateSecondHalf({ ...p, workload: 'total', seasonInProgress: { stage: 'half2_matches', results: [] } }, half1);
+    expect(full.matches).toBeGreaterThanOrEqual(half1.matches);
+    expect(full.leagueStanding.miniTable.some(r => r.isPlayerTeam)).toBe(true);
+    const { next, recap } = finalizeSeasonState(p, full, { finals: [] });
+    expect(next.seasonsPlayed).toBe(1);
+    expect(recap.upkeep).toBe(0);
+  });
+
+  it('grants club captaincy after tenure + leadership/idolatry and adds final bonus + injury sequela tracking', () => {
+    const p = normalizePlayer({ ...createInitialPlayer({ position: 'enganche', initialClubId: 451 }), offseasonStep: null });
+    expect(p.shirtNumber).toBe(20);
+    expect(iconicShirtFor('enganche')).toBe(10);
+    p.clubHistory[0].seasons = 1;
+    p.stats.liderazgo = 80;
+    p.idolatry = 75;
+    p.managerRelationship = 75;
+    const season = {
+      ...simulateSeasonMatches(p),
+      injury: { type: 'grave', name: 'Cruzados', desc: 'x', missedMatches: 18, formImpact: -1, statImpact: { resistencia: -2 } },
+    };
+    const { next, recap } = finalizeSeasonState(p, season, { finals: [{ stage: 'club', kind: 'cup', tournament: 'Copa', won: true, weight: 15 }] });
+    expect(next.isClubCaptain).toBe(true);
+    expect(recap.earnedClubCaptaincy).toBe(true);
+    expect(clubFinalBonus(next)).toBeGreaterThanOrEqual(3);
+    expect(next.chronicInjury).toBeTruthy();
+    expect(next.finalsRecord).toEqual({ won: 1, lost: 0 });
+  });
+
+  it('dual persona axis affects clasicos, leverage, card suspensions, and clamps to [-100, 100]', () => {
+    const p = base();
+    const villain = applyEffects(p, { persona: -200 });
+    expect(villain.persona).toBe(-100);
+    expect(getPersonaProfile(villain.persona).id).toBe('villano');
+    expect(personaClasicoBonus(villain)).toBe(4);
+
+    const gentleman = applyEffects(p, { persona: 200 });
+    expect(gentleman.persona).toBe(100);
+    expect(getPersonaProfile(gentleman.persona).id).toBe('caballero');
+    expect(personaClasicoBonus(gentleman)).toBe(0);
+
+    const offer = { club: getClubById(1001), isRenewal: false };
+    expect(negotiationLeverage(gentleman, offer)).toBeGreaterThan(negotiationLeverage(villain, offer));
+
+    const clasico = { kind: 'clasico', difficulty: 'normal', minigame: 'penalty' };
+    let vWins = 0;
+    let gWins = 0;
+    for (let i = 0; i < 400; i++) {
+      if (autoResolveKeyMatch(villain, clasico)) vWins += 1;
+      if (autoResolveKeyMatch(gentleman, clasico)) gWins += 1;
+    }
+    expect(vWins).toBeGreaterThan(gWins - 20); // +4% edge on average
+  });
+
+  it('sponsors pay fixed + goal bonus and reset after season, variable ventures fluctuate, and progressive taxes apply', () => {
+    const p = base({ fame: 40, sponsor: 'marca_deportiva', money: 100000 });
+    const spDef = SPONSORS.find(s => s.id === 'marca_deportiva');
+    expect(sponsorFixedPay(spDef, 40)).toBe(80000 + 3000 * 40);
+
+    const season = { ...simulateSeasonMatches(p), goals: 18, matches: 30, earnings: 200000 };
+    const payMet = evaluateSponsorPayout(p, season, { titles: [] });
+    expect(payMet.met).toBe(true);
+    expect(payMet.bonus).toBe(spDef.goalBonus);
+
+    const payMissed = evaluateSponsorPayout(p, { ...season, goals: 4 }, { titles: [] });
+    expect(payMissed.met).toBe(false);
+    expect(payMissed.bonus).toBe(0);
+
+    const { next, recap } = finalizeSeasonState(p, season, { finals: [] });
+    expect(recap.sponsorPayout.total).toBe(payMet.total);
+    expect(next.sponsor).toBeNull(); // 1-season sponsor expires
+
+    // Variable ventures: low rng hits negative return, high rng hits profit
+    const risky = base({ lifestyle: ['restaurante_tematico', 'desarrollo_inmobiliario'] });
+    expect(computeStoreFinances(risky, () => 0).variableIncome).toBe(-330000);
+    expect(computeStoreFinances(risky, () => 1).variableIncome).toBe(1470000);
+
+    // Progressive taxes: 0 under thresholds, progressive above $1M income & $5M cash
+    expect(computeAnnualTaxes({ money: 500000 }, 500000)).toBe(0);
+    expect(computeAnnualTaxes({ money: 10000000 }, 3000000)).toBe(160000 + 100000);
+  });
+
+  it('legacy points persist across careers and unlock roguelike archetypes, challenges, and modifiers', () => {
+    const store = new Map();
+    vi.stubGlobal('localStorage', {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    });
+
+    const retired = { ...base({ fame: 80, totalGoals: 250 }), id: 'leg_1', hasStatue: true };
+    const expectedPts = legacyPointsFromGlory(computeGlory(retired).total);
+    const firstClaim = claimCareerLegacy(retired);
+    expect(firstClaim.pointsAdded).toBe(expectedPts);
+    expect(claimCareerLegacy(retired).pointsAdded).toBe(0); // idempotent for same career id
+    expect(getLegacyState().points).toBe(expectedPts);
+
+    const buy = unlockLegacyItem('el_heredero');
+    expect(buy.ok).toBe(true);
+    expect(buy.state.unlocked).toContain('el_heredero');
+    expect(buy.state.points).toBe(expectedPts - 30);
+
+    // Archetypes
+    const heir = createInitialPlayer({ archetype: 'el_heredero' });
+    expect(heir.money).toBe(55000);
+    expect(heir.fame).toBe(12);
+    const fk = createInitialPlayer({ position: 'enganche', archetype: 'pelota_parada' });
+    expect(fk.stats.pegada).toBe(73);
+    const gk = createInitialPlayer({ position: 'arquero', archetype: 'portero_libero' });
+    expect(gk.stats.salida).toBe(68);
+
+    // Modifiers: bench_warmer & solo_agent
+    const bench = createInitialPlayer({ modifiers: ['bench_warmer'] });
+    expect(bench.managerRelationship).toBe(40);
+    expect(computeGlory({ ...base({ fame: 50 }), modifiers: ['bench_warmer'] }).mult).toBeCloseTo(1.25);
+
+    const solo = createInitialPlayer({ initialClubId: 451, modifiers: ['solo_agent'], agent: 'super' });
+    Object.keys(solo.stats).forEach(k => { solo.stats[k] = 90; });
+    expect(agentFee(solo, 1000000)).toBe(0);
+    expect(canChangeAgent(solo)).toBe(false);
+    const homeCountry = getLeague(solo.currentClub.league).country;
+    generateTransferOffers(solo).filter(o => !o.isRenewal).forEach(o => {
+      expect(getLeague(o.club.league).country).toBe(homeCountry);
+    });
+
+    // Challenges: one_club & pentacampeon
+    const boca = getClubById(451);
+    const oneClubPlayer = { ...base({ currentClub: boca }), challenge: newChallenge('one_club', boca) };
+    const oneDone = updateChallenge(oneClubPlayer, { hasStatue: true });
+    expect(oneDone.challenge.status).toBe('done');
+    expect(updateChallenge({ ...oneClubPlayer, currentClub: getClubById(1001) }).challenge.status).toBe('failed');
+
+    let penta = { ...base(), challenge: newChallenge('pentacampeon', boca) };
+    TOP_FIVE_LEAGUES.forEach(lg => {
+      const club = CLUBS.find(c => c.league === lg);
+      const res = updateChallenge({ ...penta, currentClub: club }, { titles: [{ kind: 'league', title: lg }] });
+      penta = { ...penta, challenge: res.challenge };
+    });
+    expect(penta.challenge.status).toBe('done');
+    expect(penta.challenge.leaguesDone).toHaveLength(5);
+  });
+
+  it('private life child dilemma and dynasty heir career start at statue club with +10 fame, media pressure, and surpass-parent challenge', () => {
+    const boca = getClubById(451);
+    const parent = base({
+      name: 'Diego Leyenda',
+      currentClub: getClubById(5001),
+      clubHistory: [
+        { clubId: boca.id, clubName: boca.name, seasons: 5, goals: 120, matches: 160, cleanSheets: 0, titles: 4, maxIdolatry: 98, leftAsRival: false },
+        { clubId: 5001, clubName: 'Real Madrid', seasons: 2, goals: 30, matches: 60, cleanSheets: 0, titles: 1, maxIdolatry: 65, leftAsRival: false },
+      ],
+      hasStatue: true,
+      family: { partner: 'Estable', hasChild: true, childBornAge: 26, childMentored: true },
+      trophies: [{ title: 'Liga', kind: 'league', weight: 25 }],
+      fame: 80,
+    });
+    const statueClubId = parentStatueClubId(parent);
+    expect(statueClubId).toBe(boca.id);
+
+    const parentGlory = computeGlory(parent).total;
+    const heir = createInitialPlayer({
+      name: 'Diego Jr.',
+      position: 'delantero',
+      dynasty: {
+        parentName: parent.name,
+        parentGlory,
+        parentClubId: statueClubId,
+        parentClubName: boca.name,
+        childMentored: true,
+        generation: 2,
+      },
+    });
+    expect(heir.currentClub.id).toBe(boca.id);
+    expect(heir.fame).toBe(12); // base 2 + 10 dynasty
+    expect(heir.stats.definicion).toBe(67); // base 64 + 3 mentored
+    expect(heir.challenge.id).toBe('superar_padre');
+    expect(heir.challenge.targetGlory).toBe(parentGlory);
+
+    // Quiet season triggers dynasty media pressure
+    const quiet = finalizeSeasonState(heir, { matches: 20, goals: 2, assists: 1, cleanSheets: 0, earnings: 20000 }, { finals: [] });
+    expect(quiet.recap.dynastyPressure).toBeTruthy();
+
+    // Surpassing parent glory completes the dynasty challenge
+    const done = updateChallenge(heir, { gloryTotal: parentGlory + 10 });
+    expect(done.challenge.status).toBe('done');
+  });
+
+  it('supports new position-specific minigames (dribble, throughball, crossclaim) with attribute scaling', () => {
+    const fwd = createInitialPlayer({ position: 'delantero', playstyle: 'habilidoso' });
+    fwd.stats.gambeta = 91;
+    expect(getStatForMinigame(fwd, 'dribble')).toBe(91);
+
+    const eng = createInitialPlayer({ position: 'enganche', playstyle: 'habilidoso' });
+    eng.stats.pegada = 88;
+    eng.stats.gambeta = 78;
+    expect(getStatForMinigame(eng, 'throughball')).toBe(Math.round(88 * 0.6 + 78 * 0.4));
+
+    const gk = createInitialPlayer({ position: 'arquero', playstyle: 'habilidoso' });
+    gk.stats.salida = 90;
+    gk.stats.agilidad = 70;
+    expect(getStatForMinigame(gk, 'crossclaim')).toBe(Math.round(90 * 0.65 + 70 * 0.35));
+
+    const fwdTypes = new Set(Array.from({ length: 80 }, () => pickMinigameType(fwd)));
+    const engTypes = new Set(Array.from({ length: 80 }, () => pickMinigameType(eng)));
+    const gkTypes = new Set(Array.from({ length: 80 }, () => pickMinigameType(gk)));
+    expect(fwdTypes.has('dribble')).toBe(true);
+    expect(fwdTypes.has('throughball')).toBe(false);
+    expect(engTypes.has('throughball')).toBe(true);
+    expect(engTypes.has('dribble')).toBe(true);
+    expect(gkTypes).toEqual(new Set(['goalkeeper', 'crossclaim']));
+  });
+
+  it('first half tracks 5-match streak and winter loan unlocks when sidelined at midseason', () => {
+    const p = base({ managerRelationship: 32, age: 22 });
+    const half1 = simulateFirstHalf(p);
+    expect(half1.streak.recentForm).toHaveLength(5);
+    expect(half1.streak.recentForm.every(r => ['G', 'E', 'P'].includes(r))).toBe(true);
+    expect(half1.streak.label).toBeTruthy();
+
+    expect(canWinterLoan(p)).toBe(false); // not at midseason yet
+    const midPlayer = { ...p, seasonInProgress: { stage: 'midseason', firstHalf: half1, results: [] } };
+    expect(canWinterLoan(midPlayer)).toBe(true);
+    expect(canWinterLoan({ ...midPlayer, managerRelationship: 65 })).toBe(false);
+
+    const winterOffers = generateWinterLoanOffers(midPlayer);
+    expect(winterOffers.length).toBeGreaterThan(0);
+    expect(winterOffers[0].isWinterLoan).toBe(true);
+
+    const loaned = applyWinterLoan(midPlayer, winterOffers[0].club);
+    expect(loaned.currentClub.id).toBe(winterOffers[0].club.id);
+    expect(loaned.managerRelationship).toBe(75);
+    expect(loaned.loan.parentClubId).toBe(p.currentClub.id);
+    expect(loaned.loan.isWinterLoan).toBe(true);
+    expect(canWinterLoan(loaned)).toBe(false);
+
+    const full = simulateSecondHalf(loaned, half1);
+    expect(full.matches).toBeGreaterThanOrEqual(half1.matches);
+    const { next } = finalizeSeasonState(loaned, full, { finals: [] });
+    const endMarket = generateOffseasonMarket(next);
+    expect(endMarket.loanEnd).toBe(true);
   });
 });

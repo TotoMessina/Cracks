@@ -1,5 +1,6 @@
 // Phase 3: promotions/relegations for every club and the board's objectives.
 import { CLUBS, LEAGUES, getLeague } from '../data/clubs';
+import { makeLeagueFixtures, simulateLeagueFixtures } from './matchEngine';
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -8,11 +9,15 @@ export function leaguePairs() {
   return LEAGUES.filter(l => l.secondTier && l.promotesTo).map(l => ({ top: l.promotesTo, second: l.id }));
 }
 
+export function worldLeagueTables(completed = {}) {
+  return Object.fromEntries(LEAGUES.map(({ id }) => [id, completed[id] ?? simulateTable(id)]));
+}
+
 /** Quick table for a league nobody is watching (same scoring as the player's league). */
 export function simulateTable(leagueId) {
-  return CLUBS.filter(c => c.league === leagueId)
-    .map(c => ({ clubId: c.id, points: Math.round(c.reputation * 0.75 + (Math.random() * 18 - 9)) }))
-    .sort((a, b) => b.points - a.points);
+  const clubs = CLUBS.filter(c => c.league === leagueId);
+  const fixtures = [...makeLeagueFixtures(clubs), ...makeLeagueFixtures(clubs, true)];
+  return simulateLeagueFixtures(clubs, fixtures).rows;
 }
 
 /**
@@ -20,7 +25,9 @@ export function simulateTable(leagueId) {
  * playerLeague / playerTable: the real table of the player's league ([{ clubId, points }] sorted).
  * playerPromotion: true / false / null — result of the player's promotion play-off (if any).
  */
-export function updateWorld(prevWorld, { playerLeague = null, playerTable = null, playerClubId = null, playerPromotion = null } = {}) {
+export function updateWorld(prevWorld, {
+  playerLeague = null, playerTable = null, playerClubId = null, playerPromotion = null, tables = {},
+} = {}) {
   const world = { ...(prevWorld || {}) };
   const moves = [];
   const setLeague = (clubId, leagueId) => {
@@ -32,8 +39,8 @@ export function updateWorld(prevWorld, { playerLeague = null, playerTable = null
   leaguePairs().forEach(({ top, second }) => {
     const topLeague = getLeague(top);
     const secondLeague = getLeague(second);
-    const topTable = top === playerLeague && playerTable ? playerTable : simulateTable(top);
-    const secondTable = second === playerLeague && playerTable ? playerTable : simulateTable(second);
+    const topTable = tables[top] ?? (top === playerLeague && playerTable ? playerTable : simulateTable(top));
+    const secondTable = tables[second] ?? (second === playerLeague && playerTable ? playerTable : simulateTable(second));
     if (topTable.length < 4 || secondTable.length < 4) return;
 
     const nDown = topLeague.relegations || 2;

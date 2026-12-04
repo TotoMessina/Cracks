@@ -2,7 +2,6 @@
 // Never mutates its inputs (safe under React StrictMode double-invocation).
 import {
   START_YEAR,
-  RETIREMENT_AGE,
   TRAINING_REWARDS_PER_SEASON,
   getPlayerOverall,
   getDifficulty,
@@ -10,19 +9,29 @@ import {
   applySeasonDevelopment,
   computeSalary,
   marketValue,
+  getLeagueTierProfile,
+  refreshSeasonCondition,
+  reviewCareerAtSeasonEnd,
+  getAgentSearchReport,
 } from './career';
+import { careerLimitReason } from './aging';
+import { restMedicalPlan } from './conditioning';
 import { checkRecords } from './records';
-import { rollCoachChange, coachFit } from './coach';
+import { rollCoachChange, coachFit, tacticalFit } from './coach';
 import { updateChallenge, CHALLENGES } from './challenges';
 import { getAgent, agentFee, contractPayouts } from './agents';
 import { getLeague, setWorld, findClub, LEAGUES } from '../data/clubs';
-import { updateWorld, evaluateObjective, evolveClubs, relevantNews } from './world';
-import { generateRivals, advanceRivals, computeAwards, creditRivalAwards } from './rivals';
-import { addIdolatry, withStatueCheck, applyEffects } from './effects';
+import { updateWorld, evaluateObjective, evolveClubs, relevantNews, worldLeagueTables } from './world';
+import { generateRivals, advanceRivals, computeAwards, creditRivalAwards, generatePressHeadlines, stageFromReached } from './rivals';
+import { addIdolatry, withStatueCheck, applyEffects, seasonsAtCurrentClub } from './effects';
 import { addMoment } from './moments';
-import { TITLE_WEIGHT, computeQualification, buildSupercups } from './competitions';
-
-const PASSIVE_INCOME_DEPT = 35000;
+import { TITLE_WEIGHT, completeCupFinal, computeQualification, buildSupercups, recordSeasonCompetitions } from './competitions';
+import { computeStoreFinances, computeAnnualTaxes, evaluateSponsorPayout } from '../data/store';
+import { computeGlory } from '../utils/storage';
+import { evaluateTraitUnlocks, hasTrait } from './traits';
+import { evolveLockerRoom } from './teammates';
+import { advancePersonalLife, getLocalAdaptation } from './personalLife';
+import { getFreeTimeActivities } from './freeTime';
 
 const KIND_ICON = { continental: '⭐', league: '🏆', cup: '🥇', promotion: '🎖️', supercup: '🏅', continental_supercup: '🏅', intercontinental: '🌍' };
 
@@ -38,6 +47,27 @@ function legacyClubFinals(prev, tournamentName, wonFinal) {
   return [{ stage: 'club', kind, tournament: tournamentName, won: wonFinal, weight }];
 }
 
+function settleLegacyLeagueFinal(standing, final, clubId) {
+  if (!standing || !final) return null;
+  const oldRows = standing.fullTable?.length
+    ? standing.fullTable.map((row, index) => {
+      const saved = standing.miniTable?.find(item => item.clubId === row.clubId || item.pos === index + 1);
+      return { name: findClub(row.clubId)?.shortName, pos: index + 1, ...saved, ...row };
+    })
+    : standing.miniTable;
+  const me = oldRows?.find(r => r.clubId === clubId || r.isPlayerTeam);
+  const rival = oldRows?.find(r => r !== me && r.name === final.opponent) || oldRows?.find(r => r !== me);
+  if (!me || !rival) return null;
+  const winner = final.won ? me : rival;
+  const rows = oldRows.map(row => ({ ...row, points: row.points + (row === winner ? 3 : 0), isPlayerTeam: row === me }))
+    .sort((a, b) => b.points - a.points || (a.isPlayerTeam !== b.isPlayerTeam ? (a.isPlayerTeam === final.won ? -1 : 1) : (a.pos ?? 0) - (b.pos ?? 0)))
+    .map((row, index) => ({ ...row, pos: index + 1 }));
+  const own = rows.find(row => row.isPlayerTeam);
+  const miniTable = rows.slice(0, 5);
+  if (own.pos > 5) miniTable.push(own);
+  return { ...standing, miniTable, position: own.pos, points: own.points, ...(standing.fullTable ? { fullTable: rows } : {}) };
+}
+
 export function finalizeSeasonState(prev, seasonData, {
   finals = null, // [{ stage: 'club'|'national', kind, tournament, won, weight, opponent }]
   wonFinal: legacyWonFinal = false,
@@ -47,18 +77,63 @@ export function finalizeSeasonState(prev, seasonData, {
 } = {}) {
   const year = START_YEAR + prev.seasonsPlayed;
   const clubLeague = getLeague(prev.currentClub.league);
-  const comps = seasonData.competitions || null;
-
   // ---- What was won this season ----
   const clubFinals = finals ? finals.filter(f => f.stage !== 'national') : legacyClubFinals(prev, legacyTournament, legacyWonFinal);
   const ntFinal = finals
     ? finals.find(f => f.stage === 'national') || null
     : (legacyNational ? { tournament: legacyNational, won: legacyWonNational } : null);
-  const titles = clubFinals.filter(f => f.won).map(f => ({ title: f.tournament, kind: f.kind, tier: f.tier, weight: f.weight || 15, viaFinal: true }));
+  const leagueDecider = seasonData.competitions?.league?.decider;
+  const leagueFinal = clubFinals.find(f => f.kind === 'league');
+  const legacyStanding = !leagueDecider?.standings && settleLegacyLeagueFinal(seasonData.leagueStanding, leagueFinal, prev.currentClub.id);
+  if (legacyStanding) {
+    seasonData = {
+      ...seasonData, leagueStanding: legacyStanding,
+      competitions: { ...seasonData.competitions, league: {
+        ...seasonData.competitions?.league, decider: null, champion: legacyStanding.position === 1,
+        name: leagueFinal.tournament, position: legacyStanding.position, points: legacyStanding.points,
+      } },
+    };
+  }
+  if (leagueDecider?.standings) {
+    const outcome = leagueFinal ? (leagueFinal.won ? 'win' : 'lose') : 'simulated';
+    const leagueStanding = leagueDecider.standings[outcome];
+    const score = leagueDecider.scores[outcome];
+    const league = {
+      ...seasonData.competitions.league, decider: null, champion: leagueStanding.position === 1,
+      position: leagueStanding.position, points: leagueStanding.points,
+      lastMatch: { won: score.gf > score.ga, opponent: leagueDecider.opponent, score },
+    };
+    const played = seasonData.playedDecider && !leagueFinal?.rested;
+    const cleanSheet = Number(Boolean(played && league.lastMatch.score.ga === 0 && ['arquero', 'defensor'].includes(prev.position)));
+    const appearanceLost = Number(Boolean(seasonData.playedDecider && !played));
+    const minutesLost = appearanceLost * (seasonData.squadRole?.minutesPerAppearance || 0);
+    const round = seasonData.roundProduction;
+    seasonData = {
+      ...seasonData, leagueStanding, competitions: { ...seasonData.competitions, league },
+      matches: seasonData.matches - appearanceLost,
+      minutes: (seasonData.minutes ?? 0) - minutesLost,
+      cleanSheets: seasonData.cleanSheets + cleanSheet,
+      ...(round ? { roundProduction: { ...round, matches: round.matches - appearanceLost, minutes: round.minutes - minutesLost, cleanSheets: round.cleanSheets + cleanSheet } } : {}),
+    };
+    if (minutesLost) seasonData = refreshSeasonCondition(prev, seasonData, { restedMinutes: minutesLost });
+  }
+  if (seasonData.competitions) {
+    const { cup, continental } = seasonData.competitions;
+    const won = (kind) => clubFinals.find(f => f.kind === kind)?.won ?? false;
+    const completed = {
+      ...seasonData.competitions,
+      cup: completeCupFinal(cup, prev.currentClub, won('cup'), { domestic: true }),
+      continental: completeCupFinal(continental, prev.currentClub, won('continental')),
+    };
+    seasonData = { ...seasonData, competitions: completed };
+  }
+  const comps = seasonData.competitions || null;
+  const titles = clubFinals.filter(f => f.won && (f.kind !== 'league' || (!leagueDecider?.standings && !legacyStanding)))
+    .map(f => ({ title: f.tournament, kind: f.kind, tier: f.tier, weight: f.weight || 15, viaFinal: true }));
   // Supercups / Recopa / Intercontinental played at the start of the season
   const titleMatches = (seasonData.keyMatches || []).filter(k => k.isTitle);
   titleMatches.filter(k => k.won).forEach(k => titles.push({ title: k.tournament, kind: k.titleKind, weight: k.weight || 8, viaFinal: true }));
-  if (comps?.league?.champion) titles.push({ title: comps.league.name, kind: 'league', weight: TITLE_WEIGHT.league, viaFinal: false });
+  if (comps?.league?.champion && !titles.some(t => t.kind === 'league')) titles.push({ title: comps.league.name, kind: 'league', weight: TITLE_WEIGHT.league, viaFinal: Boolean(leagueDecider?.standings || legacyStanding) });
   if (comps?.league?.directPromotion) titles.push({ title: `Ascenso: campeón de ${clubLeague.short}`, kind: 'promotion', weight: TITLE_WEIGHT.promotion, viaFinal: false });
   const wonFinal = titles.length > 0;
   const tournamentName = titles[0]?.title || legacyTournament || null;
@@ -67,6 +142,20 @@ export function finalizeSeasonState(prev, seasonData, {
   const titleWeight = titles.reduce((sum, t) => sum + t.weight, 0);
   const promotedToPrimera = Boolean(clubLeague.secondTier && clubLeague.promotesTo && titles.some(t => t.kind === 'promotion'));
   const wonCup = titles.some(t => t.kind === 'cup');
+  const relegated = Boolean(comps?.league?.relegated);
+  const position = seasonData.leagueStanding?.position;
+  const qualifiedFor = computeQualification(prev.currentClub, position, wonCup);
+  const objectiveMet = evaluateObjective(seasonData.objective, {
+    position: position ?? 99,
+    total: seasonData.leagueStanding?.totalTeams ?? 20,
+    titles,
+    promoted: promotedToPrimera,
+    relegated,
+    qualified: Boolean(qualifiedFor.tier),
+    playoff: Boolean(comps?.league?.playoff),
+  });
+  const previousClubRound = seasonData.previousRound?.clubId !== prev.currentClub.id ? seasonData.previousRound : null;
+  const clubMatches = seasonData.matches - (previousClubRound?.matches || 0);
   const next = {
     ...prev,
     stats: { ...prev.stats },
@@ -83,7 +172,23 @@ export function finalizeSeasonState(prev, seasonData, {
   next.totalAssists += seasonData.assists;
   next.totalCleanSheets += seasonData.cleanSheets;
 
-  next.energy = seasonData.nextEnergy ?? 100;
+  const life = advancePersonalLife(prev, seasonData);
+  const freeTimeActivities = getFreeTimeActivities(prev);
+  next.personalLife = life.personalLife;
+  next.family = life.family;
+  next.energy = Math.max(20, Math.min(100, (seasonData.nextEnergy ?? 100) + life.recoveryEffect));
+  if (seasonData.condition) {
+    const travelFatigue = seasonData.nationalTeam?.travelWear || 0;
+    next.fatigue = Math.min(100, Math.round(seasonData.condition.fatigue * 0.32) + travelFatigue);
+    next.recovery = restMedicalPlan(seasonData.recovery);
+  }
+  if (seasonData.nationalTeam?.tournament?.isWorldCup) {
+    next.qualifiersCampaign = null;
+  } else if (seasonData.nationalTeam?.qualifiersCampaign) {
+    next.qualifiersCampaign = seasonData.nationalTeam.qualifiersCampaign;
+  }
+  if (seasonData.roundProduction) next.lastSquadReview = { ...seasonData.roundProduction, clubId: prev.currentClub.id };
+  next.recruitmentPlan = null;
   next.managerRelationship = seasonData.newManagerRel ?? 65;
   next.lockerRoomChemistry = seasonData.newChemistry ?? 70;
 
@@ -91,13 +196,18 @@ export function finalizeSeasonState(prev, seasonData, {
   let form = prev.form || 0;
   form = form > 0 ? form - 1 : form < 0 ? form + 1 : 0;
   if (seasonData.injury?.formImpact) form += seasonData.injury.formImpact;
-  next.form = Math.max(-2, Math.min(2, form));
+  const therapyProtection = life.formEffect < 0 && freeTimeActivities.some(activity => activity.id === 'therapy');
+  next.form = Math.max(-2, Math.min(2, form + life.formEffect + Number(therapyProtection)));
 
-  // Money
-  const passiveIncome = prev.lifestyle?.includes('departamento_puerto_madero') ? PASSIVE_INCOME_DEPT : 0;
+  // Money (salary + prize + investments + sponsor - luxury upkeep - taxes)
+  const { passiveIncome, variableIncome, upkeep, residence } = computeStoreFinances(prev);
   // Prize money grows with the importance of the titles won
   const titleBonus = Math.round(seasonData.earnings * Math.min(0.6, titleWeight / 100)) + (wonNationalFinal ? 150000 : 0);
-  next.money = (prev.money || 0) + seasonData.earnings + passiveIncome + titleBonus;
+  const sponsorPayout = evaluateSponsorPayout(prev, seasonData, { titles });
+  const grossIncome = (seasonData.earnings || 0) + passiveIncome + variableIncome + titleBonus + (sponsorPayout?.total || 0);
+  const taxes = computeAnnualTaxes(prev, grossIncome);
+  next.money = Math.max(0, (prev.money || 0) + grossIncome - upkeep - taxes);
+  next.sponsor = null;
 
   // Coins: base + performance
   let coinsEarned = 5;
@@ -106,17 +216,23 @@ export function finalizeSeasonState(prev, seasonData, {
   if (seasonData.leagueStanding?.position === 1) coinsEarned += 2;
   next.coins = (prev.coins || 0) + coinsEarned;
 
-  // Idolatry
-  // A forgettable season makes the fans' memory fade a little
-  let idolatryGain = 3;
-  idolatryGain += Math.round(titleWeight * 0.45); // Libertadores/Champions > league > cup > Conference
+  // The fans judge the season against their club's objective and the player's share of it.
+  const goalContribution = seasonData.goals - (previousClubRound?.goals || 0);
+  const assistContribution = seasonData.assists - (previousClubRound?.assists || 0);
+  const cleanSheetContribution = seasonData.cleanSheets - (previousClubRound?.cleanSheets || 0);
+  const standout = goalContribution >= 20 || assistContribution >= 16 || cleanSheetContribution >= 14
+    || (clubMatches >= 10 && (goalContribution >= clubMatches * 0.55
+      || assistContribution >= clubMatches * 0.45 || cleanSheetContribution >= clubMatches * 0.55));
+  const wasRegular = clubMatches >= Math.min(20, Math.max(8, (seasonData.baseMatches ?? 30) * 0.65));
+  let idolatryGain = wasRegular ? 3 : clubMatches ? 0 : -2;
+  idolatryGain += Math.round(titleWeight * (wasRegular ? 0.45 : clubMatches ? 0.25 : 0.10));
   if (wonNationalFinal) idolatryGain += 6;
-  if (seasonData.goals > 20 || seasonData.cleanSheets > 14 || seasonData.assists > 16) idolatryGain += 6;
-  if (seasonData.matches < 20) idolatryGain -= 4;
-  if (!wonFinal && !wonNationalFinal && (seasonData.leagueStanding?.position || 99) > 3) idolatryGain -= 4;
-
-  const relegated = Boolean(comps?.league?.relegated);
-  if (relegated) idolatryGain -= 6; // a sad day for everyone
+  if (standout) idolatryGain += 6;
+  if (seasonData.objective) {
+    if (objectiveMet) idolatryGain += wasRegular ? (seasonData.objective.id === 'survive' ? 7 : 4) : 1;
+    else idolatryGain -= wasRegular ? 4 : 2;
+  }
+  if (relegated) idolatryGain -= 6;
   if (promotedToPrimera) {
     idolatryGain += 6;
     next.currentClub = {
@@ -162,8 +278,11 @@ export function finalizeSeasonState(prev, seasonData, {
     }
   }
 
-  // Fame grows a bit with every good season
-  next.fame = Math.min(100, (next.fame || 0) + (wonFinal ? 6 : 2) + (seasonData.goals >= 20 ? 3 : 0));
+  // Fame grows a bit with every good season (controversial figures stay in the headlines; Top-5 Europe boosts spotlight)
+  const personaFame = (prev.persona || 0) <= -50 ? 2 : (prev.persona || 0) <= -20 ? 1 : 0;
+  const traitFame = hasTrait(prev, 'trotamundos') ? 2 : 0;
+  const leagueFame = getLeagueTierProfile(prev.currentClub).fameDelta || 0;
+  next.fame = Math.min(100, (next.fame || 0) + (wonFinal ? 6 : 2) + (seasonData.goals >= 20 ? 3 : 0) + personaFame + traitFame + leagueFame);
 
   if (promotedToPrimera) {
     next.awards.push({
@@ -186,14 +305,72 @@ export function finalizeSeasonState(prev, seasonData, {
   if (finalWon && Math.random() < 0.75) {
     next.awards.push({ name: `Figura de la Final (${finalWon.title})`, year, description: 'Determinante en la noche más importante.', icon: '🎖️' });
   }
+  const wonWorldCup = Boolean(wonNationalFinal && nationalTournamentName?.includes('Mundo'));
+  const wonContinentalMain = titles.some(t => t.kind === 'continental' && t.tier === 'main');
+  const wonIntercontinental = titles.some(t => t.kind === 'intercontinental');
+  const recentContMain = wonContinentalMain || (prev.trophies || []).some(t => t.kind === 'continental' && t.tier === 'main' && t.year >= year - 1);
+  const isWorldCupYear = prev.seasonsPlayed % 4 === 0;
+  const isContinentalYear = prev.seasonsPlayed % 4 === 2;
+  const tables = worldLeagueTables({
+    ...seasonData.worldTables,
+    [prev.currentClub.league]: seasonData.leagueStanding?.fullTable,
+  });
+  const competitionWorld = recordSeasonCompetitions(prev, tables, comps, titles);
+  competitionWorld.qualifications[prev.currentClub.id] = qualifiedFor;
+
   // ---- Individual awards: a real ranking against your generation of rivals ----
   const rivalsBefore = prev.rivals?.length ? prev.rivals : generateRivals(prev);
-  const { rivals: advancedRivals, seasonStats } = advanceRivals(rivalsBefore, { difficultyAdj: getDifficulty(prev).rivalAdj || 0, playerAge: next.age });
+  const { rivals: advancedRivals, seasonStats, nemesisEvent, joinedPlayerClub } = advanceRivals(rivalsBefore, {
+    difficultyAdj: getDifficulty(prev).rivalAdj || 0,
+    playerAge: next.age,
+    playerOvr: overall,
+    playerClubId: prev.currentClub.id,
+    playerCountry: prev.country,
+    isWorldCupYear,
+    isContinentalYear,
+    playerWonNationalFinal: wonNationalFinal,
+    playerWonEuroChampions: Boolean(wonContinentalMain && clubLeague.continent === 'eu'),
+    tables,
+    competitionWorld,
+    playerContinental: comps?.continental || null,
+    playerNationalTeam: seasonData.nationalTeam || null,
+  });
   const nationalBonus = wonNationalFinal ? (nationalTournamentName?.includes('Mundo') ? 25 : 15) : 0;
+  const pressStance = prev.seasonBoosts?.pressStance || null;
+  const nemesisKeyWin = (seasonData.keyMatches || []).some(k => k.nemesis && k.won);
+  const nemesisKeyLoss = (seasonData.keyMatches || []).some(k => k.nemesis && !k.won);
+  const pressBonus = (pressStance === 'fire' ? 6 : pressStance === 'calm' ? 2 : 0) + (nemesisKeyWin ? 3 : nemesisKeyLoss ? -2 : 0) + (hasTrait(prev, 'rey_clasico') ? 2 : 0);
+
+  const playerCont = comps?.continental;
+  const wonAnyContinental = titles.some(t => t.kind === 'continental');
+  const playerContinentalStage = playerCont ? stageFromReached(playerCont.reached, wonAnyContinental) : null;
+  const playerContinentalTier = playerCont?.tier || 'main';
+  const playerNt = seasonData.nationalTeam;
+  const playerNationalStage = (isWorldCupYear || isContinentalYear)
+    ? (playerNt ? stageFromReached(playerNt.reached, wonNationalFinal) : 'not_selected')
+    : null;
+  const otherTitlesWeight = titles
+    .filter(t => t.kind !== 'league' && t.kind !== 'continental')
+    .reduce((sum, t) => sum + (t.weight || 0), 0);
+
   const ranking = computeAwards({
     name: prev.name, position: prev.position, ovr: overall,
     goals: seasonData.goals, assists: seasonData.assists, cleanSheets: seasonData.cleanSheets,
-    titleWeight, nationalBonus, rep: prev.currentClub.reputation || 75, clubName: prev.currentClub.name, country: prev.country,
+    matches: seasonData.matches,
+    titleWeight, otherTitlesWeight, nationalBonus, rep: prev.currentClub.reputation || 75, clubName: prev.currentClub.name, country: prev.country,
+    leagueId: prev.currentClub.league,
+    leaguePos: position ?? null,
+    leagueTotal: seasonData.leagueStanding?.totalTeams ?? null,
+    relegated,
+    continentalStage: playerContinentalStage,
+    continentalTier: playerContinentalTier,
+    nationalStage: playerNationalStage,
+    isWorldCup: isWorldCupYear,
+    isContinental: isContinentalYear,
+    wonWorldCup,
+    wonContinentalMain: recentContMain,
+    wonIntercontinental,
+    pressBonus,
   }, seasonStats);
   next.rivals = creditRivalAwards(advancedRivals, ranking);
   const runnerUp = (rank) => rank.top.find(r => !r.isPlayer);
@@ -212,6 +389,7 @@ export function finalizeSeasonState(prev, seasonData, {
   // The duel with your nemesis (who finished higher in the Ballon d'Or vote)
   const nemesisStats = seasonStats.find(s => s.nemesis);
   let nemesisInfo = null;
+  let pressOutcome = null;
   if (nemesisStats) {
     const allVotes = [{ isPlayer: true }, ...seasonStats].length; // for "out of"
     const nemesisPos = ranking.ballon.top.find(r => r.rivalId === nemesisStats.rivalId)?.pos ?? null;
@@ -219,6 +397,31 @@ export function finalizeSeasonState(prev, seasonData, {
     const duel = prev.nemesisDuel || { wins: 0, losses: 0 };
     next.nemesisDuel = youAhead ? { ...duel, wins: duel.wins + 1 } : { ...duel, losses: duel.losses + 1 };
     nemesisInfo = { ...nemesisStats, ballonPos: nemesisPos, youAhead, duel: next.nemesisDuel, total: allVotes };
+
+    if (pressStance === 'fire') {
+      if (youAhead) {
+        next.fame = Math.min(100, (next.fame || 0) + 3);
+        pressOutcome = {
+          stance: pressStance, won: true,
+          headline: `${prev.name} cumplió su apuesta en conferencia y dejó atrás a ${nemesisStats.name}`,
+          sub: 'Tu cruce picante inclinó votos en el Balón de Oro (+6 pts y +3 fama).',
+        };
+      } else {
+        next.idolatry = addIdolatry(next.idolatry, -4);
+        next.fame = Math.max(0, (next.fame || 0) - 3);
+        pressOutcome = {
+          stance: pressStance, won: false,
+          headline: `La prensa liquidó a ${prev.name} tras picantear y terminar detrás de ${nemesisStats.name}`,
+          sub: 'Promesa incumplida ante los micrófonos (−4 idolatría, −3 fama).',
+        };
+      }
+    } else if (pressStance === 'calm') {
+      pressOutcome = {
+        stance: pressStance, won: true,
+        headline: `Mesura de crack: ${prev.name} evitó entrar en la chicana con ${nemesisStats.name}`,
+        sub: 'Buen respaldo de la prensa internacional en el Balón de Oro (+2 pts).',
+      };
+    }
   }
   if (next.totalGoals >= 100 && !next.awards.some(a => a.name === 'Club de los 100 Goles')) {
     next.awards.push({ name: 'Club de los 100 Goles', year, description: `Hito histórico: ${next.totalGoals} goles oficiales.`, icon: '⚽' });
@@ -234,20 +437,39 @@ export function finalizeSeasonState(prev, seasonData, {
     next.clubHistory.push(entry);
   }
   entry.seasons += 1;
-  entry.matches += seasonData.matches;
-  entry.goals += seasonData.goals;
-  entry.cleanSheets += seasonData.cleanSheets;
+  entry.matches += clubMatches;
+  entry.goals += goalContribution;
+  entry.cleanSheets += cleanSheetContribution;
+  const parentEntry = next.clubHistory.find(h => h.clubId === previousClubRound?.clubId);
+  if (parentEntry) {
+    parentEntry.matches += previousClubRound.matches;
+    parentEntry.goals += previousClubRound.goals;
+    parentEntry.cleanSheets += previousClubRound.cleanSheets;
+  }
   entry.titles += titles.length;
   entry.maxIdolatry = Math.max(entry.maxIdolatry, next.idolatry);
 
   // Retirement
-  if (next.age >= RETIREMENT_AGE || (next.gameMode === 'ultra' && next.seasonsPlayed >= 2)) {
+  if (careerLimitReason(next)) {
     next.isRetired = true;
+  }
+
+  // Finals record & chronic injury sequelae
+  const allFinals = finals || [...clubFinals, ...(ntFinal ? [ntFinal] : [])];
+  const prevFr = prev.finalsRecord || { won: 0, lost: 0 };
+  next.finalsRecord = {
+    won: prevFr.won + allFinals.filter(f => f.won).length,
+    lost: prevFr.lost + allFinals.filter(f => !f.won).length,
+  };
+  const clasicoWinsNow = (seasonData.keyMatches || []).filter(k => k.kind === 'clasico' && k.won).length;
+  next.clasicosWon = (prev.clasicosWon || 0) + clasicoWinsNow;
+  if (seasonData.injury?.type === 'grave' || seasonData.injury?.relapse) {
+    next.chronicInjury = seasonData.injury.type === 'grave' ? 'Rodilla delicada' : 'Isquiotibial delicado';
   }
 
   next.bonusFinal = 0;
   next.nextSeasonMods = null; // last off-season's consequences are now served
-  next.seasonBoosts = { finalBonus: false, specialConcentration: false, recoveryPhysio: false, secondCard: false };
+  next.seasonBoosts = { finalBonus: false, specialConcentration: false, recoveryPhysio: false, secondCard: false, clubDonation: false, attributeTraining: false, campUsed: 0, teammateActionDone: false, tacticalTalk: false };
   next.trainingRewardsLeft = TRAINING_REWARDS_PER_SEASON;
 
   // Keep salary realistic after a promotion (promotion bonus in the contract)
@@ -269,8 +491,11 @@ export function finalizeSeasonState(prev, seasonData, {
     year,
     age: next.age,
     clubName: next.currentClub.name,
+    clubLeague: next.currentClub.league,
     ovr: overall,
     matches: seasonData.matches,
+    minutes: seasonData.minutes,
+    scheduledMatches: (seasonData.firstHalfCondition?.load.schedule.league || 0) + (seasonData.condition?.load.schedule.league || 0),
     goals: seasonData.goals,
     assists: seasonData.assists,
     cleanSheets: seasonData.cleanSheets,
@@ -280,8 +505,21 @@ export function finalizeSeasonState(prev, seasonData, {
 
   const recap = {
     ...seasonData,
+    freeTimeActivities,
+    personalLife: {
+      wellbeing: life.personalLife.wellbeing,
+      adaptation: getLocalAdaptation(next, life.personalLife).score,
+      burnout: life.burnout,
+      recoveryEffect: life.recoveryEffect,
+      therapyProtection,
+    },
     year,
     passiveIncome,
+    variableIncome,
+    upkeep,
+    residence: { name: residence.level.name, housing: residence.housing, familyCost: residence.familyCost, schooling: residence.schooling, total: residence.total },
+    taxes,
+    sponsorPayout,
     titleBonus,
     coinsEarned,
     idolatryGain,
@@ -298,35 +536,20 @@ export function finalizeSeasonState(prev, seasonData, {
     newAwards: next.awards.slice((prev.awards || []).length),
     ranking,
     nemesis: nemesisInfo,
+    nemesisEvent,
+    pressOutcome,
   };
-
-  // The table reflects the last-match-day decider (the winner overtakes / keeps the lead)
-  const decider = clubFinals.find(f => f.kind === 'league');
-  const st = seasonData.leagueStanding;
-  if (decider && st?.miniTable?.length >= 2 && st.position <= 2) {
-    const newPos = decider.won ? 1 : 2;
-    if (newPos !== st.position) {
-      const rows = st.miniTable.map(r => ({ ...r }));
-      const me = rows.find(r => r.isPlayerTeam);
-      const other = rows.find(r => r.pos === newPos && !r.isPlayerTeam);
-      if (me && other) {
-        const winner = decider.won ? me : other;
-        const loser = decider.won ? other : me;
-        winner.points = Math.max(winner.points, loser.points) + 1;
-        [me.pos, other.pos] = [other.pos, me.pos];
-        rows.sort((x, y) => x.pos - y.pos);
-        recap.leagueStanding = { ...st, position: newPos, points: me.points, miniTable: rows };
-      }
-    }
-  }
 
   // Consequences of the key matches (derby, cup night, national team)
   let withKeys = next;
   (seasonData.keyMatches || []).forEach(r => {
-    withKeys = applyEffects(withKeys, r.won ? r.stakes?.win : r.stakes?.lose);
+    if (!r.clubId || r.clubId === prev.currentClub.id || r.kind === 'seleccion') {
+      withKeys = applyEffects(withKeys, r.won ? r.stakes?.win : r.stakes?.lose);
+    }
   });
   withKeys.seasonInProgress = null;
   withKeys.clasicosWon = (prev.clasicosWon || 0) + (seasonData.keyMatches || []).filter(r => r.kind === 'clasico' && r.won).length;
+  withKeys.clasicosLost = (prev.clasicosLost || 0) + (seasonData.keyMatches || []).filter(r => r.kind === 'clasico' && !r.won).length;
   recap.idolatryAfterKeys = withKeys.idolatry;
 
   // National team career (status, shirt, punishment for skipping a tournament)
@@ -341,6 +564,14 @@ export function finalizeSeasonState(prev, seasonData, {
 
   let checked = withStatueCheck(withKeys);
   recap.earnedStatue = checked.hasStatue && !prev.hasStatue;
+
+  // Club captaincy earned through tenure, leadership/command or idolatry
+  const clubSeasonsNow = seasonsAtCurrentClub(checked);
+  const canLead = (checked.stats?.liderazgo ?? 0) >= 75 || (checked.stats?.mando ?? 0) >= 75 || (checked.idolatry || 0) >= 70;
+  if (!checked.isRetired && !checked.isClubCaptain && clubSeasonsNow >= 2 && canLead && (checked.managerRelationship ?? 65) >= 65) {
+    checked = { ...checked, isClubCaptain: true };
+    recap.earnedClubCaptaincy = true;
+  }
 
   // ---- Career highlights of this season ----
   const at = { year, age: next.age };
@@ -363,18 +594,28 @@ export function finalizeSeasonState(prev, seasonData, {
   });
   if (nationalTournamentName && seasonData.nationalTeam) {
     const isWc = nationalTournamentName.includes('Mundo');
+    const vsOpp = seasonData.nationalTeam.opponentName ? ` ante ${seasonData.nationalTeam.opponentName}` : '';
     checked = wonNationalFinal
-      ? addMoment(checked, { ...at, type: isWc ? 'world_cup' : 'national_title', icon: isWc ? '🌍' : '🏆', text: `¡Campeón de ${nationalTournamentName} con ${seasonData.nationalTeam.nationalTeamName}!` })
-      : addMoment(checked, { ...at, type: 'final_lost', icon: '🥈', text: `Subcampeón de ${nationalTournamentName} con la Selección` });
+      ? addMoment(checked, { ...at, type: isWc ? 'world_cup' : 'national_title', icon: isWc ? '🌍' : '🏆', text: `¡Campeón de ${nationalTournamentName} con ${seasonData.nationalTeam.nationalTeamName}${vsOpp}!` })
+      : addMoment(checked, { ...at, type: 'final_lost', icon: '🥈', text: `Subcampeón de ${nationalTournamentName} con la Selección${vsOpp}` });
   }
   if (promotedToPrimera) checked = addMoment(checked, { ...at, type: 'promotion', icon: '🎖️', text: `Ascenso histórico con ${clubName}` });
   if (recap.earnedStatue) checked = addMoment(checked, { ...at, type: 'statue', icon: '🗽', text: `Inauguraron tu estatua en ${clubName}` });
+  if (recap.earnedClubCaptaincy) checked = addMoment(checked, { ...at, type: 'captain', icon: '©️', text: `Te dieron la cinta de capitán en ${clubName}` });
   recap.newAwards.forEach(a => {
     if (/Balón de Oro/.test(a.name)) checked = addMoment(checked, { ...at, type: 'ballon', icon: '🌕', text: `Ganaste el ${a.name}` });
     else if (/Botín de Oro|Guante de Oro|Rey de las Asistencias/.test(a.name)) checked = addMoment(checked, { ...at, type: 'award', icon: a.icon, text: `${a.name}: ${a.description}` });
   });
   if (ranking.ballon.playerPos === 2 || ranking.ballon.playerPos === 3) {
     checked = addMoment(checked, { ...at, type: 'award', icon: '🌕', text: `Quedaste ${ranking.ballon.playerPos}° en el Balón de Oro, detrás de ${ranking.ballon.top[0].name}` });
+  }
+  if (nemesisEvent?.joinedPlayerClub) {
+    checked = addMoment(checked, { ...at, type: 'nemesis', icon: '🤝', text: `¡Bombazo! Tu némesis ${nemesisEvent.nemesisName} fichó por ${nemesisEvent.toClubName} para jugar con vos` });
+  } else if (nemesisEvent?.isArchRival) {
+    checked = addMoment(checked, { ...at, type: 'nemesis', icon: '💣', text: `¡BOMBA! Tu némesis ${nemesisEvent.nemesisName} fichó por ${nemesisEvent.toClubName}` });
+  }
+  if (joinedPlayerClub) {
+    checked = addMoment(checked, { ...at, type: 'teammate', icon: '🤝', text: `${joinedPlayerClub.name} (${joinedPlayerClub.ovr} OVR) se sumó a ${joinedPlayerClub.clubName}` });
   }
   if (nemesisInfo && ranking.ballon.top[0]?.rivalId === nemesisInfo.rivalId) {
     checked = addMoment(checked, { ...at, type: 'nemesis', icon: '😤', text: `Tu némesis ${nemesisInfo.name} ganó el Balón de Oro` });
@@ -390,17 +631,15 @@ export function finalizeSeasonState(prev, seasonData, {
     }
   });
 
-  if (checked.isRetired) {
-    checked = addMoment(checked, { ...at, type: 'retire', icon: '👋', text: `Colgaste los botines a los ${checked.age} años en ${clubName}` });
-  }
-
   // ---- Promotions and relegations for every club (the world changes) ----
   const promoFinal = clubFinals.find(f => f.kind === 'promotion');
+  checked.competitionWorld = competitionWorld;
   const { world, moves } = updateWorld(prev.world || {}, {
     playerLeague: prev.currentClub.league,
     playerTable: seasonData.leagueStanding?.fullTable || null,
     playerClubId: prev.currentClub.id,
     playerPromotion: promoFinal ? promoFinal.won : null,
+    tables,
   });
   // Clubs grow and shrink: results, money, the board, history
   const evolved = evolveClubs(world, {
@@ -429,35 +668,31 @@ export function finalizeSeasonState(prev, seasonData, {
     checked.currentClub = { ...checked.currentClub, reputation: freshClub.reputation, tier: freshClub.tier };
     recap.clubLevel = { from: prev.currentClub.reputation, to: freshClub.reputation };
   }
+  const lockerRoom = evolveLockerRoom({
+    teammates: prev.teammates, club: checked.currentClub, position: checked.position,
+    overall: getPlayerOverall(checked), season: checked.seasonsPlayed, wonFinal: wonFinal || wonNationalFinal, relegated,
+    goodSeason: (seasonData.leagueStanding?.position || 99) <= 4,
+  });
+  checked.teammates = lockerRoom.teammates;
+  checked.lockerRoomChemistry = Math.max(0, checked.lockerRoomChemistry - lockerRoom.chemistryLoss);
+  recap.lockerRoomChanges = lockerRoom.changes;
   recap.relegated = relegated;
 
   // Next season's international competition (table position or winning the cup)
-  const leaguePosition = clubLeague.secondTier ? null : (comps?.league?.decider
-    ? (titles.some(t => t.kind === 'league') ? 1 : 2)
-    : seasonData.leagueStanding?.position);
-  checked.qualifiedFor = computeQualification(prev.currentClub, leaguePosition, wonCup);
+  checked.qualifiedFor = qualifiedFor;
   recap.qualifiedFor = checked.qualifiedFor;
 
   // Title matches earned for next season (league + cup winners, continental champions...)
-  checked.pendingSupercups = checked.isRetired ? [] : buildSupercups(prev.currentClub, titles, seasonData.leagueStanding?.miniTable || []);
+  checked.pendingSupercups = checked.isRetired ? [] : buildSupercups(prev.currentClub, titles, tables[prev.currentClub.league], checked.competitionWorld);
   recap.nextSupercups = checked.pendingSupercups;
   recap.titleMatches = titleMatches;
 
   // ---- Board objective ----
   if (seasonData.objective) {
-    const met = evaluateObjective(seasonData.objective, {
-      position: seasonData.leagueStanding?.position ?? 99,
-      total: seasonData.leagueStanding?.totalTeams ?? 20,
-      titles,
-      promoted: promotedToPrimera,
-      relegated,
-      qualified: Boolean(checked.qualifiedFor?.tier),
-      playoff: Boolean(comps?.league?.playoff),
-    });
-    const effects = met ? { dt: 8, idolatria: 4 } : { dt: relegated ? -15 : -8, idolatria: -3 };
+    const effects = { dt: objectiveMet ? 8 : relegated ? -15 : -8 };
     checked = applyEffects(checked, effects);
-    if (met) checked.coins = (checked.coins || 0) + 3;
-    recap.objective = { ...seasonData.objective, met, effects };
+    if (objectiveMet) checked.coins = (checked.coins || 0) + 3;
+    recap.objective = { ...seasonData.objective, met: objectiveMet, effects };
   }
 
   // ---- Club and national-team records: beating the legends ----
@@ -470,19 +705,52 @@ export function finalizeSeasonState(prev, seasonData, {
   });
   recap.records = records.fresh.map(r => ({ text: r.text, scope: r.scope }));
 
+  const veteran = reviewCareerAtSeasonEnd(checked);
+  checked.veteranOutlook = veteran.outlook || null;
+  recap.veteranOutlook = checked.veteranOutlook;
+  if (veteran.reason) {
+    checked.isRetired = true;
+    checked.retirementReason = veteran.reason;
+    checked.pendingSupercups = [];
+    recap.nextSupercups = [];
+  } else if (veteran.market) {
+    checked.pendingOffers = veteran.market.offers;
+    checked.pendingMarketFree = veteran.market.free;
+    checked.pendingMarketReleased = Boolean(veteran.market.released);
+    checked.pendingMarketPrecontract = Boolean(veteran.market.precontractArrival);
+    checked.lastAgentSearchReport = getAgentSearchReport(checked, veteran.market);
+  }
+
   // ---- The coach: the board may change him ----
   if (!checked.isRetired) {
     const roll = rollCoachChange(prev, { objectiveMet: recap.objective ? recap.objective.met : true, relegated });
     checked.coach = roll.coach;
     if (roll.changed) {
       const fit = coachFit(roll.coach, checked);
-      checked.managerRelationship = 60 + fit * 10;
-      recap.coachChange = { from: roll.previous.name, to: roll.coach.name, style: roll.coach.style, fit };
+      const tFit = tacticalFit(roll.coach, checked);
+      checked.managerRelationship = 60 + fit * 8 + tFit.fit * 4;
+      recap.coachChange = {
+        from: roll.previous.name,
+        to: roll.coach.name,
+        style: roll.coach.style,
+        scheme: roll.coach.scheme,
+        tacticalStyle: roll.coach.tacticalStyle,
+        fit,
+        tacticalFit: tFit.fit,
+      };
     }
+    recap.tactics = tacticalFit(checked.coach, checked);
   }
 
-  // ---- Career challenge ----
-  const ch = updateChallenge(prev, { titles, relegated });
+  // ---- Career challenge & Dynasty media pressure ----
+  const currentGlory = computeGlory(checked).total;
+  const ch = updateChallenge(prev, {
+    titles,
+    relegated,
+    hasStatue: checked.hasStatue,
+    gloryTotal: currentGlory,
+    wonBallon: ranking.ballon.playerPos === 1,
+  });
   checked.challenge = ch.challenge ?? checked.challenge ?? null;
   if (ch.event) {
     recap.challengeEvent = ch.event;
@@ -492,12 +760,24 @@ export function finalizeSeasonState(prev, seasonData, {
       checked = addMoment(checked, { ...at, type: 'challenge', icon: def.icon, text: ch.event.text });
     }
   }
+  if (checked.dynasty && !checked.isRetired) {
+    const quietSeason = seasonData.matches >= 12 && !wonFinal && !wonNationalFinal
+      && (prev.position === 'arquero' ? seasonData.cleanSheets < 6 : seasonData.goals < 8 && seasonData.assists < 6);
+    const strongSeason = wonFinal || wonNationalFinal
+      || (prev.position === 'arquero' ? seasonData.cleanSheets >= 14 : seasonData.goals >= 20 || seasonData.assists >= 15);
+    if (quietSeason) {
+      checked = applyEffects(checked, { idolatria: -3, dt: -3 });
+      recap.dynastyPressure = `La prensa compara cada error tuyo con la sombra de ${checked.dynasty.parentName}: la presión del apellido pesa (−3 idolatría, −3 DT).`;
+    } else if (strongSeason) {
+      checked = applyEffects(checked, { fama: 2 });
+    }
+  }
 
   // ---- Contract clauses (bonuses) and your agent's cut ----
   const payouts = contractPayouts(prev, seasonData, { qualified: Boolean(checked.qualifiedFor?.tier) });
   const agent = getAgent(prev);
   const fee = agentFee(prev, (seasonData.earnings || 0) + payouts.total);
-  checked.money = (checked.money || 0) + payouts.total - fee;
+  checked.money = Math.max(0, (checked.money || 0) + payouts.total - fee);
   recap.contractBonus = payouts;
   recap.agentFee = fee;
   recap.agentName = agent.short;
@@ -514,6 +794,23 @@ export function finalizeSeasonState(prev, seasonData, {
   const before = history.length ? history[history.length - 1].value : marketValue(prev);
   checked.marketValueHistory = [...history, { year, value }].slice(-40);
   recap.marketValue = { value, before };
+
+  // ---- Unlockable career traits ----
+  const traitEval = evaluateTraitUnlocks(checked);
+  checked.traits = traitEval.traits;
+  traitEval.unlocked.forEach(tr => {
+    checked = addMoment(checked, { ...at, type: 'trait', icon: tr.icon, text: `Rasgo desbloqueado: ${tr.name}` });
+  });
+  recap.unlockedTraits = traitEval.unlocked;
+
+  if (checked.isRetired) {
+    checked = addMoment(checked, { ...at, type: 'retire', icon: '👋', text: `Colgaste los botines a los ${checked.age} años en ${clubName}` });
+  }
+
+  // ---- Press feed: 3 newspaper headlines per season ----
+  recap.pressHeadlines = generatePressHeadlines(prev, checked, seasonData, recap);
+  const newHeadlines = recap.pressHeadlines.filter(headline => !headline.storyId);
+  checked.pressFeed = [...(prev.pressFeed || []), ...newHeadlines.map(h => ({ ...h, year }))].slice(-9);
 
   checked.lastRecap = recap;
   return { next: checked, recap };

@@ -3,9 +3,9 @@
 import { getClubById, getLeague, getCountryById } from '../data/clubs';
 import { seededRandom, seededName } from './rivals';
 
-/** What each position chases: goals (9), appearances (10) or clean sheets (1). */
+/** What each position chases: goals (9), appearances (10) or clean sheets (1 / 2). */
 export function recordStat(position) {
-  if (position === 'arquero') return 'cleanSheets';
+  if (position === 'arquero' || position === 'defensor') return 'cleanSheets';
   if (position === 'enganche') return 'matches';
   return 'goals';
 }
@@ -99,4 +99,56 @@ export function checkRecords(player) {
     }
   });
   return { recordsBroken: [...broken], fresh };
+}
+
+/** Aggregated museum & advanced stats summary for TrophyCabinet and post-career archives. */
+export function buildCareerMuseum(player) {
+  if (!player) return null;
+  const isGk = player.position === 'arquero' || player.position === 'defensor';
+  const matches = player.totalMatches || 0;
+  const goals = player.totalGoals || 0;
+  const assists = player.totalAssists || 0;
+  const cleanSheets = player.totalCleanSheets || 0;
+  const seasons = player.seasonHistory || [];
+
+  const mainValue = (s) => (isGk ? (s.cleanSheets || 0) : (s.goals || 0));
+  const bestSeason = seasons.reduce((best, s) => (!best || mainValue(s) > mainValue(best) ? s : best), null);
+  const clasicosWon = player.clasicosWon || 0;
+  const clasicosLost = player.clasicosLost || 0;
+  const clasicosTotal = clasicosWon + clasicosLost;
+  const finalsWon = player.finalsRecord?.won || 0;
+  const finalsLost = player.finalsRecord?.lost || 0;
+  const finalsTotal = finalsWon + finalsLost;
+
+  const retiredJerseys = (player.clubHistory || [])
+    .filter(ch => !ch.leftAsRival && ((player.hasStatue && ch.clubId === player.statueClubId) || (ch.seasons >= 5 && ch.maxIdolatry >= 90)))
+    .map(ch => ({
+      clubId: ch.clubId,
+      clubName: ch.clubName,
+      shirt: player.shirtNumber || (player.position === 'arquero' ? 1 : player.position === 'enganche' ? 10 : player.position === 'defensor' ? 2 : 9),
+      seasons: ch.seasons,
+    }));
+
+  const clubsPlayed = (player.clubHistory || []).length;
+  const leaguesPlayed = [...new Set(seasons.map(s => s.clubLeague).filter(Boolean))].map(id => getLeague(id).short);
+
+  const perMatch = matches > 0
+    ? Number(((isGk ? cleanSheets : goals + assists) / matches).toFixed(2))
+    : 0;
+
+  return {
+    isGk,
+    perMatch,
+    bestSeason,
+    clasicosWon,
+    clasicosLost,
+    clasicosRate: clasicosTotal > 0 ? Math.round((clasicosWon / clasicosTotal) * 100) : null,
+    finalsWon,
+    finalsLost,
+    finalsRate: finalsTotal > 0 ? Math.round((finalsWon / finalsTotal) * 100) : null,
+    retiredJerseys,
+    clubsPlayed,
+    leaguesPlayed,
+    brokenCount: (player.recordsBroken || []).length,
+  };
 }

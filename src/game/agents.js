@@ -1,5 +1,7 @@
 // Agents and contract clauses: who negotiates for you and what you sign.
 // The agents are fictional characters.
+import { hasModifier } from './challenges';
+import { findClub, LEAGUES } from '../data/clubs';
 
 export const AGENTS = {
   amigo: {
@@ -55,14 +57,83 @@ export function getAgent(player) {
   return AGENTS[player?.agent] || AGENTS[DEFAULT_AGENT];
 }
 
-/** Changing agent: once per season, and only between seasons. */
+/** Changing agent: once per season, and only between seasons (disabled if Sin Representante). */
 export function canChangeAgent(player) {
-  return !player.seasonInProgress?.results?.length && player.agentChangedSeason !== player.seasonsPlayed;
+  return !hasModifier(player, 'solo_agent') && !player.seasonInProgress?.results?.length && player.agentChangedSeason !== player.seasonsPlayed;
 }
 
-/** What the agent keeps from what you earn. */
+/** What the agent keeps from what you earn (0% if Sin Representante modifier is active). */
 export function agentFee(player, amount) {
+  if (hasModifier(player, 'solo_agent')) return 0;
   return Math.round((amount || 0) * getAgent(player).commission);
+}
+
+// ---------------------------------------------------------------------------
+// Reverse scouting: directives you give your agent for transfer targets
+// ---------------------------------------------------------------------------
+export const AGENT_DIRECTIVES = {
+  balanced: {
+    id: 'balanced',
+    label: 'Abierto a todo',
+    icon: '⚖️',
+    desc: 'Tu representante escucha todas las ofertas acordes a tu nivel.',
+  },
+  europe: {
+    id: 'europe',
+    label: 'Priorizar Europa',
+    icon: '🇪🇺',
+    desc: 'Busca clubes europeos primero (si tu nivel y tu agente dan para cruzar).',
+  },
+  money: {
+    id: 'money',
+    label: 'Priorizar plata',
+    icon: '💰',
+    desc: 'Apunta a las ligas que mejor pagan y a los contratos más altos.',
+  },
+  homecoming: {
+    id: 'homecoming',
+    label: 'Volver a mi club',
+    icon: '🏠',
+    desc: 'Toca la puerta de ex clubes donde jugaste sin irte como traidor.',
+  },
+};
+
+export const DEFAULT_DIRECTIVE = 'balanced';
+
+export function getAgentDirective(player) {
+  return AGENT_DIRECTIVES[player?.agentDirective] || AGENT_DIRECTIVES[DEFAULT_DIRECTIVE];
+}
+
+export const AGENT_SEARCH_PRIORITIES = {
+  minutes: 'Más minutos',
+  salary: 'Mejor sueldo',
+  continental: 'Jugar copas internacionales',
+};
+
+export function normalizeAgentSearch(search) {
+  if (!search) return null;
+  const clubId = findClub(search.clubId)?.id ?? null;
+  const leagueId = !clubId && LEAGUES.some(league => league.id === search.leagueId) ? search.leagueId : null;
+  const priority = Object.hasOwn(AGENT_SEARCH_PRIORITIES, search.priority) ? search.priority : null;
+  return clubId || leagueId || priority ? { clubId, leagueId, priority } : null;
+}
+
+export function getAgentSearch(player) {
+  if (hasModifier(player, 'solo_agent')) return null;
+  const search = normalizeAgentSearch(player?.agentSearch);
+  return search?.clubId && search.clubId === player.currentClub?.id
+    ? normalizeAgentSearch({ ...search, clubId: null }) : search;
+}
+
+export function matchesAgentDestination(search, club) {
+  if (search?.clubId) return search.clubId === club.id;
+  return Boolean(search?.leagueId && search.leagueId === club.league);
+}
+
+export function agentSearchLabel(search) {
+  if (!search) return '';
+  const destination = search.clubId ? findClub(search.clubId)?.name : LEAGUES.find(league => league.id === search.leagueId)?.short;
+  return [destination, AGENT_SEARCH_PRIORITIES[search.priority]].filter(Boolean).join(' · ');
 }
 
 // ---------------------------------------------------------------------------
@@ -109,7 +180,7 @@ export function clauseBuyerMult(contract) {
   return CLAUSE_OPTIONS.release.options[contract?.terms?.release || 'normal']?.buyerMult ?? 1;
 }
 
-const STAT_FOR_BONUS = { delantero: 'goals', enganche: 'assists', arquero: 'cleanSheets' };
+const STAT_FOR_BONUS = { delantero: 'goals', enganche: 'assists', arquero: 'cleanSheets', defensor: 'cleanSheets' };
 
 /**
  * Bonuses earned this season under the contract's clauses.
@@ -126,8 +197,8 @@ export function contractPayouts(player, seasonData, { qualified = false } = {}) 
   return { perStat, cup, total: perStat + cup, count, stat };
 }
 
-/** Your share when a club pays your release clause. */
-export function resaleShare(contract) {
+/** Your share when a club pays your release clause (or a discounted fee). */
+export function resaleShare(contract, clauseAmount = null) {
   const pct = CLAUSE_OPTIONS.resale.options[contract?.terms?.resale || 'no']?.pct || 0;
-  return Math.round((contract?.releaseClause || 0) * pct);
+  return Math.round((clauseAmount ?? contract?.releaseClause ?? 0) * pct);
 }

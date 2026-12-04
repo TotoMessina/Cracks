@@ -43,7 +43,7 @@ Los clubes salen de [`src/data/ligas_y_equipos_2026.json`](src/data/ligas_y_equi
   - Liga Profesional Argentina (Boca, River, Racing, Independiente, San Lorenzo, Vélez, etc.).
   - Campeonato Uruguayo (Peñarol, Nacional, Defensor Sporting, etc.).
 - **Modos de Juego**:
-  - **Carrera Completa**: 16 a 38 años.
+  - **Carrera Completa**: desde los 16 hasta el retiro, según el puesto, el físico, los minutos y las ofertas.
   - **Modo Ultra**: Partidas exprés de 2 temporadas.
   - **Modo Sin Reglas**: Sandbox con stats al 99 y presupuesto libre.
 

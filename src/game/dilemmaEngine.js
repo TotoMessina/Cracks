@@ -11,8 +11,12 @@
 //   ]
 import { CLUBS, getLeague } from '../data/clubs';
 import { applyEffects, describeEffects } from './effects';
-import { computeSalary, getPlayerOverall, makeContract } from './career';
+import { computeSalary, getPlayerOverall, getRecruitmentPlan, makeContract, START_YEAR } from './career';
+import { changeClubLockerRoom } from './teammates';
 import { addMoment } from './moments';
+import { applyPersonalLifeChoice, movePersonalLife } from './personalLife';
+import { recordPersonalPress } from './rivals';
+import { scheduleDilemma } from './dilemmaSchedule';
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -35,6 +39,9 @@ function transferTo(player, action) {
   const next = {
     ...player,
     currentClub: club,
+    ...movePersonalLife(player, club),
+    ...changeClubLockerRoom(player, club, overall),
+    recruitmentPlan: { ...getRecruitmentPlan(player, club), season: player.seasonsPlayed },
     idolatry: 10,
     salary,
     contract: makeContract(salary, action.years || 3),
@@ -99,12 +106,16 @@ export function resolveDilemmaOption(player, dilemma, option) {
         break;
       }
       case 'followUp': {
-        const due = (next.seasonsPlayed || 0) + (action.delay || 1);
-        next = {
-          ...next,
-          scheduledDilemmas: [...(next.scheduledDilemmas || []).filter(s => s.id !== action.dilemmaId), { id: action.dilemmaId, dueSeason: due }],
-        };
+        next = { ...next, scheduledDilemmas: scheduleDilemma(next, action.dilemmaId, action.delay) };
         if (action.label) consequences.push(`⏳ ${action.label}`);
+        break;
+      }
+      case 'press': {
+        const { entry, pressFeed } = recordPersonalPress(next, action, {
+          id: dilemma.id, year: START_YEAR + (next.seasonsPlayed || 0),
+        });
+        next = { ...next, pressFeed };
+        consequences.push(`🗞️ ${entry.paper} · ${entry.headline}`);
         break;
       }
       case 'salaryRaise': {
@@ -118,11 +129,20 @@ export function resolveDilemmaOption(player, dilemma, option) {
         if (action.label) consequences.push(`🧑‍💼 ${action.label}`);
         break;
       }
+      case 'family': {
+        const changes = applyPersonalLifeChoice(next, action);
+        next = { ...next, ...changes };
+        const name = action.hasChild ? changes.personalLife.children[0]?.name : action.partner ? changes.personalLife.partner?.name : null;
+        if (action.label) consequences.push([action.label, name].filter(Boolean).join(' · '));
+        break;
+      }
       default:
         break;
     }
   });
 
+  next.seenDilemmas = [...(next.seenDilemmas || []).filter(id => id !== dilemma.id), dilemma.id];
+  if (next.scheduledDilemmas) next.scheduledDilemmas = next.scheduledDilemmas.filter(item => item.id !== dilemma.id);
   return {
     next,
     result: {

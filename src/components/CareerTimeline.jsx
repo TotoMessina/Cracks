@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
-import { getPlayerOverall } from '../game/career';
+import { getPlayerOverall, marketValue, formatValue } from '../game/career';
 import { ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
 
 export default function CareerTimeline({ player }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [chartMode, setChartMode] = useState('ovr'); // 'ovr' | 'value'
 
   if (!player) return null;
 
   const currentOvr = getPlayerOverall(player);
+  const currentValue = marketValue(player);
   const history = player.seasonHistory || [];
+  const valHistory = player.marketValueHistory || [];
 
   // If no recorded history yet, synthesize from current state so timeline is never blank
   const timelineData = history.length > 0 ? history : [
@@ -25,21 +28,24 @@ export default function CareerTimeline({ player }) {
     }
   ];
 
+  const valueSeries = valHistory.length > 0 ? valHistory.map(v => v.value) : [currentValue];
+  const activeSeries = chartMode === 'ovr' ? timelineData.map(d => d.ovr) : valueSeries;
+
   // SVG Sparkline points calculation
-  const ovrPoints = timelineData.map(d => d.ovr);
-  const minOvr = Math.min(...ovrPoints, currentOvr) - 2;
-  const maxOvr = Math.max(...ovrPoints, currentOvr) + 2;
-  const range = Math.max(1, maxOvr - minOvr);
+  const minVal = Math.min(...activeSeries) - (chartMode === 'ovr' ? 2 : Math.max(50000, Math.min(...activeSeries) * 0.1));
+  const maxVal = Math.max(...activeSeries) + (chartMode === 'ovr' ? 2 : Math.max(50000, Math.max(...activeSeries) * 0.1));
+  const range = Math.max(1, maxVal - minVal);
 
   const width = 280;
   const height = 48;
-  const step = timelineData.length > 1 ? width / (timelineData.length - 1) : width / 2;
+  const step = activeSeries.length > 1 ? width / (activeSeries.length - 1) : width / 2;
 
-  const pointsString = timelineData.map((d, i) => {
-    const x = timelineData.length === 1 ? width / 2 : i * step;
-    const y = height - ((d.ovr - minOvr) / range) * (height - 12) - 6;
+  const pointsString = activeSeries.map((val, i) => {
+    const x = activeSeries.length === 1 ? width / 2 : i * step;
+    const y = height - ((val - minVal) / range) * (height - 12) - 6;
     return `${x},${y}`;
   }).join(' ');
+  const strokeColor = chartMode === 'ovr' ? '#22E748' : '#34d399';
 
   return (
     <div className="bg-[#0b130e] border border-white/10 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
@@ -61,28 +67,43 @@ export default function CareerTimeline({ player }) {
 
         {/* Sparkline Visual */}
         <div className="flex items-center space-x-3 bg-black/40 px-3 py-1.5 rounded-xl border border-white/5">
-          <div className="text-right">
-            <span className="text-[9px] uppercase font-bold text-gray-400 block leading-tight">OVR Actual</span>
-            <span className="text-base font-black text-[#22E748] font-mono leading-none">{currentOvr}</span>
+          <div className="flex flex-col items-end">
+            <div className="flex items-center gap-1 mb-0.5">
+              <button
+                onClick={() => setChartMode('ovr')}
+                className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded cursor-pointer ${chartMode === 'ovr' ? 'bg-[#22E748] text-black' : 'text-gray-400 hover:text-white'}`}
+              >
+                OVR
+              </button>
+              <button
+                onClick={() => setChartMode('value')}
+                className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded cursor-pointer ${chartMode === 'value' ? 'bg-emerald-400 text-black' : 'text-gray-400 hover:text-white'}`}
+              >
+                Valor
+              </button>
+            </div>
+            <span className={`text-sm font-black font-mono leading-none ${chartMode === 'ovr' ? 'text-[#22E748]' : 'text-emerald-300'}`}>
+              {chartMode === 'ovr' ? currentOvr : formatValue(currentValue)}
+            </span>
           </div>
 
           <svg width={width} height={height} className="overflow-visible hidden sm:block">
             {/* Guide line */}
             <polyline
               fill="none"
-              stroke="#22E748"
+              stroke={strokeColor}
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
               points={pointsString}
             />
             {/* Dots */}
-            {timelineData.map((d, i) => {
-              const x = timelineData.length === 1 ? width / 2 : i * step;
-              const y = height - ((d.ovr - minOvr) / range) * (height - 12) - 6;
+            {activeSeries.map((val, i) => {
+              const x = activeSeries.length === 1 ? width / 2 : i * step;
+              const y = height - ((val - minVal) / range) * (height - 12) - 6;
               return (
                 <g key={i}>
-                  <circle cx={x} cy={y} r="3.5" fill="#040705" stroke="#22E748" strokeWidth="2" />
+                  <circle cx={x} cy={y} r="3.5" fill="#040705" stroke={strokeColor} strokeWidth="2" />
                 </g>
               );
             })}

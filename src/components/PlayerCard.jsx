@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import Flag from './Flag';
 import ClubShield from './ClubShield';
-import { marketValue, formatValue, getPlayerOverall, getIdolatryRank, checkNationalTeamCallUp, getNationalCareer, NT_STATUS_LABEL } from '../game/career';
-import { COUNTRIES } from '../data/clubs';
-import { Star, Trophy, Coins, Zap, UserCheck, Users, HelpCircle } from 'lucide-react';
+import { marketValue, formatValue, getPlayerOverall, getIdolatryRank, getPersonaProfile, checkNationalTeamCallUp, getNationalCareer, NT_STATUS_LABEL } from '../game/career';
+import { getTacticalRole } from '../game/coach';
+import { TRAITS } from '../game/traits';
+import { getLocalAdaptation, getPersonalLife } from '../game/personalLife';
+import { COUNTRIES, LEAGUES } from '../data/clubs';
+import { ChevronDown, Star, Trophy, Zap, UserCheck, Users } from 'lucide-react';
 
 const STAT_TOOLTIPS = {
   definicion: "Probabilidad de gol en partidos oficiales y precisión de remate en penales.",
@@ -15,7 +18,10 @@ const STAT_TOOLTIPS = {
   reflejos: "Velocidad de reacción bajo los tres palos en penales y mano a mano (Arquero).",
   agilidad: "Capacidad para volar hacia los ángulos y tapar remates ajustados.",
   salida: "Seguridad para descolgar centros aéreos y achicar en el área chica.",
-  mando: "Voz de mando sobre la defensa que reduce los goles concedidos por el equipo."
+  mando: "Voz de mando sobre la defensa que reduce los goles concedidos por el equipo.",
+  marca: "Firmeza en la marca personal para anular al 9 rival y sostener la valla invicta (Defensor).",
+  cruce: "Velocidad de reacción y timing exacto para barrer y cortar ataques 1v1 (Defensor).",
+  juego_aereo: "Dominio en las dos áreas para despejar centros y ganar de cabeza en córners."
 };
 
 /** Current market value and how it moved since the last season. */
@@ -27,12 +33,74 @@ function valueTrend(player) {
   return { value, text: formatValue(value), pct };
 }
 
+function PersonalLifePanel({ player }) {
+  const life = getPersonalLife(player);
+  const adaptation = getLocalAdaptation(player, life);
+  const playerAge = player.age ?? 16;
+  const relationshipYears = life.partner ? Math.max(0, playerAge - life.partner.sinceAge) : 0;
+  const rootsCountryName = life.rootsCountry && LEAGUES.find(league => league.country === life.rootsCountry)?.countryName;
+  return (
+    <details className="group/life mt-2.5 rounded-lg border border-white/5 bg-black/25">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-2.5 py-1.5 text-[10px] font-bold text-gray-300 hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+        <span>🏠 Vida Personal</span>
+        <ChevronDown aria-hidden="true" className="h-3 w-3 text-gray-400 transition-transform group-open/life:rotate-180" />
+      </summary>
+      <div className="space-y-2 p-2.5 pt-1.5 text-[11px] text-gray-300">
+        <dl className="grid grid-cols-2 gap-2">
+          <div className="rounded-md bg-white/5 p-2" title="Influye en tu forma y en cuánto recuperás entre temporadas">
+            <dt>Bienestar</dt>
+            <dd className="font-mono font-bold text-white">{life.wellbeing}/100</dd>
+          </div>
+          <div className="rounded-md bg-white/5 p-2" title={adaptation.countryName}>
+            <dt>Adaptación</dt>
+            <dd className="font-mono font-bold text-white">{adaptation.score}/100</dd>
+            <dd className="text-[10px] text-gray-400">{adaptation.countryName} · {adaptation.languageName}</dd>
+          </div>
+        </dl>
+        {rootsCountryName && <p className="text-emerald-200">Tu familia echó raíces en {rootsCountryName}.</p>}
+        {life.coachingCourse && <p className="text-amber-200">Curso de DT completado a los {life.coachingCourse.completedAtAge} años.</p>}
+        {life.partner || life.children.length > 0 ? (
+          <ul className="space-y-1.5">
+            {life.partner && (
+              <li className="rounded-md bg-white/5 p-2">
+                <strong className="text-white">{life.partner.name}</strong> · Pareja
+                <p className="text-[10px] text-gray-400">{relationshipYears ? `${relationshipYears} ${relationshipYears === 1 ? 'año' : 'años'} en pareja` : 'Menos de un año en pareja'}</p>
+                <p className="text-[10px]">Compatibilidad {life.partner.compatibility}% · Felicidad {life.partner.happiness}%</p>
+              </li>
+            )}
+            {life.children.map(child => {
+              const age = Math.max(0, playerAge - child.bornAtAge);
+              return (
+                <li key={child.id} className="rounded-md bg-white/5 p-2">
+                  <strong className="text-white">{child.name}</strong> · {age ? `${age} ${age === 1 ? 'año' : 'años'}` : 'Recién nacido/a'}
+                  <p className="text-[10px]">Afinidad {child.affinity}%{child.mentored ? ' · Entrenó con vos' : ''}</p>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="text-gray-400">Sin pareja ni hijos</p>}
+        <div>
+          <h3 className="text-[10px] font-bold uppercase text-gray-400">Círculo íntimo</h3>
+          <ul className="space-y-1">
+            {life.circle.map(member => (
+              <li key={member.id} className="flex items-start justify-between gap-2">
+                <div><strong className="text-white">{member.name}</strong><span className="block text-[10px] text-gray-400">{member.role}</span></div>
+                <span className="shrink-0 font-mono" title="Afinidad">{member.affinity}%</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </details>
+  );
+}
+
 /** One-row summary of the player for small screens; tapping opens the full card. */
 export function PlayerStrip({ player, onOpen }) {
   if (!player) return null;
   const overall = getPlayerOverall(player);
   const idol = getIdolatryRank(player.idolatry);
-  const pos = { delantero: 'DEL', enganche: 'ENG', arquero: 'ARQ' }[player.position] || 'DEL';
+  const pos = { delantero: 'DEL', enganche: 'ENG', arquero: 'ARQ', defensor: 'DEF' }[player.position] || 'DEL';
   return (
     <button
       onClick={onOpen}
@@ -71,12 +139,15 @@ export function PlayerStrip({ player, onOpen }) {
 
 export default function PlayerCard({ player }) {
   const [activeTooltip, setActiveTooltip] = useState(null);
+  const [showTeammates, setShowTeammates] = useState(false);
 
   if (!player) return null;
 
   const overall = getPlayerOverall(player);
   const country = COUNTRIES.find(c => c.id === player.country) || COUNTRIES[0];
   const idolatryInfo = getIdolatryRank(player.idolatry);
+  const personaInfo = getPersonaProfile(player.persona);
+  const personaPct = Math.max(0, Math.min(100, ((player.persona || 0) + 100) / 2));
   const nt = getNationalCareer(player);
   const isCalledUp = nt.status !== 'none' || player.nationalTeamStats?.calledUp || checkNationalTeamCallUp(player);
 
@@ -84,6 +155,7 @@ export default function PlayerCard({ player }) {
   const posDetails = {
     delantero: { dorsal: "9", label: "DEL", color: "bg-red-500/20 text-red-400 border-red-500/30" },
     enganche: { dorsal: "10", label: "ENG", color: "bg-amber-500/20 text-amber-400 border-amber-500/30" },
+    defensor: { dorsal: "2", label: "DEF", color: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" },
     arquero: { dorsal: "1", label: "ARQ", color: "bg-cyan-500/20 text-cyan-400 border-cyan-500/30" },
   }[player.position] || { dorsal: "9", label: "DEL", color: "bg-green-500/20 text-green-400 border-green-500/30" };
 
@@ -109,7 +181,7 @@ export default function PlayerCard({ player }) {
               {overall}
             </span>
             <span className={`text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded border mt-1 inline-block ${posDetails.color}`}>
-              {posDetails.dorsal} {posDetails.label}
+              #{player.shirtNumber || posDetails.dorsal} {posDetails.label}
             </span>
           </div>
 
@@ -124,7 +196,32 @@ export default function PlayerCard({ player }) {
               <span>{player.age} años</span>
               <span>•</span>
               <span className="capitalize">{player.archetype === 'pibe_maravilla' ? '⚡ Pibe Maravilla' : player.playstyle}</span>
+              <span>•</span>
+              <span className="text-emerald-300">{getTacticalRole(player).label}</span>
             </p>
+            {(player.isClubCaptain || player.chronicInjury || player.traits?.length > 0) && (
+              <div className="flex flex-wrap gap-1 mt-1">
+                {player.isClubCaptain && (
+                  <span className="text-[9.5px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30" title="Capitán del club (+3% en finales)">
+                    ©️ Capitán
+                  </span>
+                )}
+                {(player.traits || []).map(id => {
+                  const tr = TRAITS[id];
+                  if (!tr) return null;
+                  return (
+                    <span key={id} className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-[#22E748]/10 text-[#22E748] border border-[#22E748]/30" title={`${tr.name}: ${tr.desc}`}>
+                      {tr.icon} {tr.name}
+                    </span>
+                  );
+                })}
+                {player.chronicInjury && (
+                  <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30" title="Secuela de lesión grave (+2% riesgo sin Kinesiólogo)">
+                    🩹 {player.chronicInjury}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -139,27 +236,35 @@ export default function PlayerCard({ player }) {
 
       {/* National Team Status Badge */}
       {isCalledUp && (
-        <div className="mt-3 px-3 py-1.5 rounded-xl bg-sky-950/40 border border-sky-500/30 flex items-center justify-between text-xs animate-fadeIn">
-          <div className="flex items-center space-x-1.5 truncate">
-            <Flag code={country.id} size={12} title={country.name} />
-            <span className="font-black text-sky-300 truncate">
-              {country.nationalTeam}
+        <div className="mt-3 px-3 py-1.5 rounded-xl bg-sky-950/40 border border-sky-500/30 text-xs animate-fadeIn space-y-1">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-1.5 truncate">
+              <Flag code={country.id} size={12} title={country.name} />
+              <span className="font-black text-sky-300 truncate">
+                {country.nationalTeam}
+              </span>
+            </div>
+            <span className="flex items-center gap-1.5 flex-shrink-0">
+              {nt.skipNext ? (
+                <span className="text-[10px] font-bold text-red-300 bg-red-900/30 px-2 py-0.5 rounded border border-red-500/30">Afuera por faltazo</span>
+              ) : (
+                <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${nt.status === 'captain' ? 'text-amber-300 bg-amber-900/30 border-amber-500/40' : 'text-sky-300 bg-sky-900/40 border-sky-500/20'}`}>
+                  {nt.status === 'captain' ? '©️ ' : ''}{NT_STATUS_LABEL[nt.status === 'none' ? 'called' : nt.status]}{nt.shirt ? ` · #${nt.shirt}` : ''}
+                </span>
+              )}
+              {player.nationalTeamStats?.matches > 0 && (
+                <span className="text-[10px] font-mono font-bold text-sky-400 bg-sky-900/40 px-2 py-0.5 rounded border border-sky-500/20">
+                  {player.nationalTeamStats.matches} PJ · {player.position === 'arquero' ? `${player.nationalTeamStats.cleanSheets || 0} VI` : `${player.nationalTeamStats.goals || 0} G`}
+                </span>
+              )}
             </span>
           </div>
-          <span className="flex items-center gap-1.5 flex-shrink-0">
-            {nt.skipNext ? (
-              <span className="text-[10px] font-bold text-red-300 bg-red-900/30 px-2 py-0.5 rounded border border-red-500/30">Afuera por faltazo</span>
-            ) : (
-              <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${nt.status === 'captain' ? 'text-amber-300 bg-amber-900/30 border-amber-500/40' : 'text-sky-300 bg-sky-900/40 border-sky-500/20'}`}>
-                {nt.status === 'captain' ? '©️ ' : ''}{NT_STATUS_LABEL[nt.status === 'none' ? 'called' : nt.status]}{nt.shirt ? ` · #${nt.shirt}` : ''}
-              </span>
-            )}
-            {player.nationalTeamStats?.matches > 0 && (
-              <span className="text-[10px] font-mono font-bold text-sky-400 bg-sky-900/40 px-2 py-0.5 rounded border border-sky-500/20">
-                {player.nationalTeamStats.matches} PJ · {player.position === 'arquero' ? `${player.nationalTeamStats.cleanSheets || 0} VI` : `${player.nationalTeamStats.goals || 0} G`}
-              </span>
-            )}
-          </span>
+          {player.qualifiersCampaign?.position && (
+            <p className="text-[10px] text-sky-200/80 font-mono">
+              Eliminatorias: {player.qualifiersCampaign.position}° · {player.qualifiersCampaign.points} pts
+              {player.qualifiersCampaign.status === 'qualified' ? ' · ✓ Clasificados' : player.qualifiersCampaign.status === 'playoff_zone' ? ' · Zona de repechaje' : ''}
+            </p>
+          )}
         </div>
       )}
 
@@ -200,27 +305,28 @@ export default function PlayerCard({ player }) {
             🗽 La hinchada ya te ama: falta seguir en el club hasta cumplir 5 temporadas para la estatua.
           </div>
         )}
+
+        {/* Public Persona Axis (-100 Polémico .. +100 Ejemplar) */}
+        <div className="mt-2.5 flex items-center gap-2 text-[10px]" title={personaInfo.desc}>
+          <span className="text-gray-400 font-bold shrink-0">🎭 Imagen</span>
+          <div className="relative flex-1 h-1.5 bg-gradient-to-r from-red-500/40 via-white/15 to-sky-400/40 rounded-full">
+            <div
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-white border border-black shadow"
+              style={{ left: `${personaPct}%` }}
+            />
+          </div>
+          <span className={`font-bold shrink-0 ${personaInfo.color}`}>
+            {personaInfo.icon} {personaInfo.label}
+          </span>
+        </div>
       </div>
 
-      {/* Market value */}
-      <div className="mt-3 flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-950/30 border border-emerald-500/20" title="Cuánto vale tu pase: sube y baja con tu rendimiento, edad y fama. Define qué clubes te ofertan.">
-        <span className="text-[11px] font-bold text-gray-300">💰 Valor de mercado</span>
-        <span className="font-mono text-sm font-black text-emerald-300">
-          {valueTrend(player).text}
-          {valueTrend(player).pct !== 0 && (
-            <span className={`ml-1.5 text-[10px] ${valueTrend(player).pct > 0 ? 'text-[#22E748]' : 'text-red-400'}`}>
-              {valueTrend(player).pct > 0 ? '▲' : '▼'}{Math.abs(valueTrend(player).pct)}%
-            </span>
-          )}
-        </span>
-      </div>
-
-      {/* Energy & Dynamics Row */}
-      <div className="mt-3 grid grid-cols-3 gap-2">
+      {/* Dynamics Row */}
+      <div className="mt-3 grid grid-cols-3 gap-1.5">
         {/* Energy Bar */}
         <div className="bg-[#08100b] border border-white/5 rounded-xl p-2 flex flex-col justify-between" title="Energía física. Si baja de 40% aumenta el riesgo de lesiones.">
           <div className="flex items-center justify-between text-[10px]">
-            <span className="text-gray-400 font-bold flex items-center space-x-0.5">
+            <span className="text-gray-400 font-bold flex items-center gap-0.5">
               <Zap className="w-2.5 h-2.5 text-yellow-400" />
               <span>Energía</span>
             </span>
@@ -239,7 +345,7 @@ export default function PlayerCard({ player }) {
         {/* DT Relationship */}
         <div className="bg-[#08100b] border border-white/5 rounded-xl p-2 flex flex-col justify-between" title="Confianza del Entrenador. Menor a 40% te manda al banco; mayor a 80% te hace titular indiscutido.">
           <div className="flex items-center justify-between text-[10px]">
-            <span className="text-gray-400 font-bold flex items-center space-x-0.5">
+            <span className="text-gray-400 font-bold flex items-center gap-0.5">
               <UserCheck className="w-2.5 h-2.5 text-blue-400" />
               <span>Conf. DT</span>
             </span>
@@ -247,15 +353,15 @@ export default function PlayerCard({ player }) {
               {player.managerRelationship ?? 65}%
             </span>
           </div>
-          <span className="text-[9px] text-gray-400 truncate mt-1">
-            {(player.managerRelationship ?? 65) >= 80 ? 'Titular Top' : (player.managerRelationship ?? 65) >= 45 ? 'En Plan' : 'Al Banco'}
+          <span className="text-[9px] text-gray-500 truncate mt-1">
+            {(player.managerRelationship ?? 65) >= 80 ? 'Titular' : (player.managerRelationship ?? 65) >= 45 ? 'En plan' : 'Al banco'}
           </span>
         </div>
 
         {/* Locker Room Chemistry */}
         <div className="bg-[#08100b] border border-white/5 rounded-xl p-2 flex flex-col justify-between" title="Química de Vestuario. Eleva las chances de llegar a finales y resistir momentos difíciles.">
           <div className="flex items-center justify-between text-[10px]">
-            <span className="text-gray-400 font-bold flex items-center space-x-0.5">
+            <span className="text-gray-400 font-bold flex items-center gap-0.5">
               <Users className="w-2.5 h-2.5 text-purple-400" />
               <span>Vestuario</span>
             </span>
@@ -263,14 +369,14 @@ export default function PlayerCard({ player }) {
               {player.lockerRoomChemistry ?? 70}%
             </span>
           </div>
-          <span className="text-[9px] text-gray-400 truncate mt-1">
-            {(player.lockerRoomChemistry ?? 70) >= 80 ? 'Líder Grupo' : (player.lockerRoomChemistry ?? 70) >= 45 ? 'Buen Clima' : 'Clima Tenso'}
+          <span className="text-[9px] text-gray-500 truncate mt-1">
+            {(player.lockerRoomChemistry ?? 70) >= 80 ? 'Líder' : (player.lockerRoomChemistry ?? 70) >= 45 ? 'Buen clima' : 'Tenso'}
           </span>
         </div>
       </div>
 
       {/* Core Attributes Grid with Tooltips */}
-      <div className="grid grid-cols-2 gap-2 mt-3 relative">
+      <div className="grid grid-cols-2 gap-1.5 mt-3 relative">
         {Object.entries(player.stats).map(([statKey, val]) => {
           const tooltip = STAT_TOOLTIPS[statKey] || `Atributo: ${statKey}`;
           const isSelected = activeTooltip === statKey;
@@ -281,13 +387,12 @@ export default function PlayerCard({ player }) {
               onClick={() => setActiveTooltip(isSelected ? null : statKey)}
               onMouseEnter={() => setActiveTooltip(statKey)}
               onMouseLeave={() => setActiveTooltip(null)}
-              className="bg-[#09110c] hover:bg-[#0f1d14] border border-white/5 hover:border-[#22E748]/30 rounded-lg px-2.5 py-1.5 flex justify-between items-center cursor-help transition-all relative group/stat"
+              className="bg-[#09110c] hover:bg-[#0f1d14] border border-white/5 hover:border-[#22E748]/30 rounded-lg px-2.5 py-1.5 flex justify-between items-center cursor-help transition-all"
               title={tooltip}
               aria-label={`${statKey}: ${val}. ${tooltip}`}
             >
-              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider flex items-center space-x-1">
-                <span>{statKey}</span>
-                <HelpCircle className="w-2.5 h-2.5 text-gray-600 group-hover/stat:text-[#22E748] transition-colors" />
+              <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">
+                {statKey}
               </span>
               <span
                 className={`font-black text-xs font-mono ${
@@ -303,9 +408,9 @@ export default function PlayerCard({ player }) {
 
       {/* Active Stat Tooltip Floating Card */}
       {activeTooltip && (
-        <div className="mt-2.5 p-2 rounded-xl bg-black/90 border border-[#22E748]/50 shadow-xl text-left animate-fadeIn">
+        <div className="mt-2 p-2 rounded-xl bg-black/90 border border-[#22E748]/40 text-left animate-fadeIn">
           <span className="text-[10px] font-black uppercase text-[#22E748] tracking-wider block">
-            {activeTooltip}:
+            {activeTooltip}
           </span>
           <p className="text-[11px] text-gray-300 mt-0.5 leading-tight">
             {STAT_TOOLTIPS[activeTooltip]}
@@ -313,34 +418,66 @@ export default function PlayerCard({ player }) {
         </div>
       )}
 
-      {/* Bottom stats pills: Fame, Trophies, Coins, Money */}
-      <div className="grid grid-cols-4 gap-1.5 mt-4 pt-3 border-t border-white/10 text-center">
-        <div className="bg-black/30 rounded-lg p-1.5" title="Fama mediática y popularidad continental">
-          <span className="text-[9px] text-gray-400 block font-bold flex items-center justify-center space-x-0.5">
-            <Star className="w-2.5 h-2.5 text-yellow-400" />
-            <span>Fama</span>
+      {/* Teammates summary */}
+      {player.teammates?.length > 0 && (
+        <div className="mt-2.5">
+          <button
+            type="button"
+            onClick={() => setShowTeammates(s => !s)}
+            aria-expanded={showTeammates}
+            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-black/25 hover:bg-black/40 border border-white/5 text-[10px] font-bold text-gray-300 cursor-pointer transition-colors"
+          >
+            <span>🤝 Vestuario ({player.teammates.length} jugadores)</span>
+            <span className="text-gray-500">{showTeammates ? 'Ocultar ▲' : 'Ver ▼'}</span>
+          </button>
+          {showTeammates && (
+            <div className="mt-1.5 space-y-1 animate-fadeIn">
+              {player.teammates.map(t => (
+                <div key={t.id} className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-black/30 border border-white/5 text-[10px]">
+                  <span className="truncate text-white font-bold">
+                    {{ socio: '⚽', competidor: '⚔️', capitan: '©️', canterano: '🌱' }[t.kind]} {t.name}
+                    <span className="text-gray-400 font-normal"> · {t.posLabel} ({t.ovr}) · {t.age} años</span>
+                    {t.kind === 'canterano' && <span className="block text-emerald-300 font-normal">{t.firstTeam ? 'Cantera · Primera' : 'Cantera · Reserva'}</span>}
+                  </span>
+                  <span title="Afinidad" className={`font-mono font-bold shrink-0 ${t.affinity >= 70 ? 'text-[#22E748]' : t.affinity < 45 ? 'text-red-400' : 'text-gray-300'}`}>
+                    {t.affinity}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <PersonalLifePanel player={player} />
+
+      {/* Bottom stats strip: Value, Money, Trophies, Fame */}
+      <div className="grid grid-cols-4 gap-1.5 mt-3 pt-3 border-t border-white/10 text-center">
+        <div className="bg-black/30 rounded-lg p-1.5" title="Valor de mercado de tu pase">
+          <span className="text-[9px] text-gray-400 block font-bold">Valor</span>
+          <span className="text-[11px] font-black text-emerald-300 font-mono truncate block">
+            {valueTrend(player).text}
           </span>
-          <span className="text-xs font-black text-white">{player.fame}</span>
+        </div>
+        <div className="bg-black/30 rounded-lg p-1.5" title="Dinero en cuenta bancaria para compras de vida">
+          <span className="text-[9px] text-gray-400 block font-bold">Plata</span>
+          <span className="text-[11px] font-black text-emerald-400 truncate block font-mono">
+            ${(player.money).toLocaleString()}
+          </span>
         </div>
         <div className="bg-black/30 rounded-lg p-1.5" title="Títulos oficiales ganados en clubes y selección">
-          <span className="text-[9px] text-gray-400 block font-bold flex items-center justify-center space-x-0.5">
+          <span className="text-[9px] text-gray-400 flex items-center justify-center gap-0.5 font-bold">
             <Trophy className="w-2.5 h-2.5 text-[#22E748]" />
             <span>Títulos</span>
           </span>
           <span className="text-xs font-black text-white">{player.trophies.length}</span>
         </div>
-        <div className="bg-black/30 rounded-lg p-1.5" title="Monedas de Potrero para ventajas tácticas">
-          <span className="text-[9px] text-gray-400 block font-bold flex items-center justify-center space-x-0.5">
-            <Coins className="w-2.5 h-2.5 text-amber-400" />
-            <span>Monedas</span>
+        <div className="bg-black/30 rounded-lg p-1.5" title="Fama mediática y popularidad continental">
+          <span className="text-[9px] text-gray-400 flex items-center justify-center gap-0.5 font-bold">
+            <Star className="w-2.5 h-2.5 text-yellow-400" />
+            <span>Fama</span>
           </span>
-          <span className="text-xs font-black text-amber-300 font-mono">{player.coins || 0}</span>
-        </div>
-        <div className="bg-black/30 rounded-lg p-1.5" title="Dinero en cuenta bancaria para compras de vida">
-          <span className="text-[9px] text-gray-400 block font-bold">Plata</span>
-          <span className="text-xs font-black text-emerald-400 truncate block font-mono">
-            ${(player.money).toLocaleString()}
-          </span>
+          <span className="text-xs font-black text-white">{player.fame}</span>
         </div>
       </div>
     </div>

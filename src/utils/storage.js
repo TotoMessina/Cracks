@@ -1,6 +1,8 @@
 // Centralized persistence & storage helpers for El Ídolo
 import { getCountryById } from '../data/clubs';
+import { RETIREMENT_PROJECTS } from '../data/store';
 import { challengeGlory, modifiersGloryMult } from '../game/challenges';
+import { LEGACY_UNLOCKS, legacyPointsFromGlory } from '../game/legacy';
 
 const GLORY_MULT = { facil: 0.8, normal: 1, leyenda: 1.3 };
 
@@ -12,7 +14,7 @@ export function computeGlory(player) {
   const titlePoints = (player.trophies || []).reduce((sum, t) => sum + (t.weight ?? 20), 0);
   const statPoints = isGk ? (player.totalCleanSheets || 0) * 2 : Math.round((player.totalGoals || 0) * 1.2);
   const awardPoints = (player.awards?.length || 0) * 25;
-  const statuePoints = player.hasStatue ? 100 : 0;
+  const statuePoints = (player.hasStatue ? 100 : 0) + (player.lifestyle?.includes('complejo_leyenda') ? 60 : 0);
   const challengePoints = challengeGlory(player);
   const famePoints = (player.fame || 0) * 3;
   const base = titlePoints + statPoints + awardPoints + statuePoints + famePoints + challengePoints;
@@ -105,6 +107,8 @@ export function saveLegendToHallOfFame(player) {
   const totalGloryScore = glory.total;
   const honoraryTitle = HONORARY_TITLES[glory.tier];
 
+  const owned = new Set(player.lifestyle || []);
+  const ownedProjects = RETIREMENT_PROJECTS.filter(item => owned.has(item.id));
   const legend = {
     id: player.id || `legend_${Date.now()}`,
     name: player.name,
@@ -122,6 +126,11 @@ export function saveLegendToHallOfFame(player) {
     totalMatches: player.totalMatches || 0,
     awardsCount: player.awards?.length || 0,
     hasStatue: Boolean(player.hasStatue),
+    coachingCourse: Boolean(player.personalLife?.coachingCourse),
+    projectBudget: ownedProjects.reduce((sum, item) => sum + (item.retirementProject?.budget || 0), 0),
+    projectPrestige: ownedProjects.reduce((sum, item) => sum + (item.retirementProject?.prestige || 0), 0),
+    youthAcademy: owned.has('academia_juvenil'),
+    projectNames: ownedProjects.map(item => item.name),
     money: player.money || 0,
     totalGloryScore,
     difficulty: player.difficulty || 'normal',
@@ -157,4 +166,65 @@ export function saveManagerCareer(data) {
   try {
     localStorage.setItem('el_idolo_manager_career_v1', JSON.stringify(data));
   } catch {}
+}
+
+// --- 4. ROGUELIKE LEGACY META-PROGRESSION ---
+const LEGACY_STORAGE_KEY = 'el_idolo_legacy_v1';
+const EMPTY_LEGACY = { points: 0, totalEarned: 0, unlocked: [], awardedIds: [] };
+
+export function getLegacyState() {
+  try {
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        points: Number.isFinite(parsed.points) ? parsed.points : 0,
+        totalEarned: Number.isFinite(parsed.totalEarned) ? parsed.totalEarned : 0,
+        unlocked: Array.isArray(parsed.unlocked) ? parsed.unlocked : [],
+        awardedIds: Array.isArray(parsed.awardedIds) ? parsed.awardedIds : [],
+      };
+    }
+  } catch {}
+  return { ...EMPTY_LEGACY };
+}
+
+export function saveLegacyState(state) {
+  try {
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(state));
+  } catch {}
+  return state;
+}
+
+/** Credit Legacy Points once per retired career id (idempotent across reloads). */
+export function claimCareerLegacy(player) {
+  const current = getLegacyState();
+  if (!player) return { pointsAdded: 0, state: current };
+  const careerKey = player.id || `${player.name}:${player.seasonsPlayed}`;
+  if (current.awardedIds.includes(careerKey)) {
+    return { pointsAdded: 0, state: current };
+  }
+  const glory = computeGlory(player);
+  const pts = legacyPointsFromGlory(glory.total);
+  const next = saveLegacyState({
+    ...current,
+    points: current.points + pts,
+    totalEarned: current.totalEarned + pts,
+    awardedIds: [...current.awardedIds, careerKey].slice(-60),
+  });
+  return { pointsAdded: pts, state: next };
+}
+
+/** Spend Legacy Points to permanently unlock an archetype, challenge, or modifier. */
+export function unlockLegacyItem(itemId) {
+  const item = LEGACY_UNLOCKS[itemId];
+  const current = getLegacyState();
+  if (!item || current.unlocked.includes(itemId) || current.points < item.cost) {
+    return { ok: false, state: current };
+  }
+  const next = saveLegacyState({
+    ...current,
+    points: current.points - item.cost,
+    unlocked: [...current.unlocked, itemId],
+  });
+  return { ok: true, state: next };
 }

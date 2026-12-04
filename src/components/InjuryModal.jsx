@@ -26,7 +26,7 @@ export default function InjuryModal({ injury, resolved, onChoose, onContinue }) 
             >
               <span className="text-sm font-black text-amber-200 block">⚡ Recuperación rápida</span>
               <span className="text-[11px] text-gray-300 block mt-0.5">
-                Volvés en ~{quickMissed} fechas. <strong className="text-red-300">{relapse}% de recaída</strong>: más fechas afuera y −2 de resistencia para siempre.
+                Podés volver en ~{quickMissed} fechas. <strong className="text-red-300">{relapse}% de recaída</strong>: más fechas afuera y −2 de resistencia para siempre.
               </span>
             </button>
             <button
@@ -35,7 +35,7 @@ export default function InjuryModal({ injury, resolved, onChoose, onContinue }) 
             >
               <span className="text-sm font-black text-[#22E748] block">🛌 Recuperación completa</span>
               <span className="text-[11px] text-gray-300 block mt-0.5">
-                Te perdés las {injury.missedMatches} fechas, pero volvés sin secuelas{injury.statImpact ? ' (evitás perder resistencia)' : ''}.
+                Te perdés las {injury.missedMatches} fechas y retomás de a poco{injury.statImpact ? ' (evitás perder resistencia)' : ''}.
               </span>
             </button>
           </div>

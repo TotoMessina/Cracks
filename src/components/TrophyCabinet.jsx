@@ -6,7 +6,7 @@ import { getNationalCareer, NT_STATUS_LABEL } from '../game/career';
 import CareerHighlights from './CareerHighlights';
 import CareerTimeline from './CareerTimeline';
 import RivalsPanel from './RivalsPanel';
-import { clubRecord, nationalRecord, RECORD_INFO } from '../game/records';
+import { clubRecord, nationalRecord, RECORD_INFO, buildCareerMuseum } from '../game/records';
 import { CHALLENGES } from '../game/challenges';
 
 /** Groups repeated entries ("Liga Profesional" x4) so the cabinet stays short. */
@@ -42,17 +42,19 @@ export default function TrophyCabinet({ player }) {
   const [tab, setTab] = useState('titulos');
   if (!player) return null;
 
-  const isGk = player.position === 'arquero';
+  const isGk = player.position === 'arquero' || player.position === 'defensor';
   const country = COUNTRIES.find(c => c.id === player.country) || COUNTRIES[0];
   const ntStats = player.nationalTeamStats || { matches: 0, goals: 0, cleanSheets: 0, titles: 0, trophies: [] };
   const nt = getNationalCareer(player);
   const trophies = groupBy(player.trophies || [], t => t.title);
   const awards = groupBy(player.awards || [], a => a.name.replace(/\s\d{4}$/, ''));
+  const museum = buildCareerMuseum(player);
 
   const tabs = [
     { id: 'titulos', label: 'Títulos' },
     { id: 'premios', label: 'Premios' },
     { id: 'clubes', label: 'Clubes' },
+    { id: 'museo', label: 'Museo' },
     { id: 'rivales', label: 'Rivales' },
     { id: 'historia', label: 'Historia' },
   ];
@@ -181,11 +183,87 @@ export default function TrophyCabinet({ player }) {
                   );
                 })()}
               </div>
-              <StatusBadge ch={ch} />
+              <div className="flex flex-col items-end gap-1 shrink-0">
+                <StatusBadge ch={ch} />
+                {museum?.retiredJerseys.some(j => j.clubId === ch.clubId) && (
+                  <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-400/30">
+                    👕 Dorsal retirado
+                  </span>
+                )}
+              </div>
             </div>
           ))}
           {!player.hasStatue && (
             <p className="text-[11px] text-gray-400 px-1">🗽 Estatua: 95 de idolatría y 5 temporadas en un mismo club.</p>
+          )}
+        </div>
+      )}
+
+      {tab === 'museo' && museum && (
+        <div className="space-y-3 animate-fadeIn">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div className="bg-[#0e1812] border border-white/10 rounded-xl p-2.5">
+              <span className="text-[9.5px] uppercase text-gray-400 font-bold block">
+                {museum.isGk ? 'Vallas / PJ' : 'Prod. / PJ'}
+              </span>
+              <span className="text-lg font-black font-mono text-[#22E748]">{museum.perMatch}</span>
+            </div>
+            <div className="bg-[#0e1812] border border-white/10 rounded-xl p-2.5">
+              <span className="text-[9.5px] uppercase text-gray-400 font-bold block">Clásicos (G-P)</span>
+              <span className="text-lg font-black font-mono text-white">
+                {museum.clasicosWon}-{museum.clasicosLost}
+              </span>
+              {museum.clasicosRate !== null && <span className="text-[10px] text-gray-400 block">{museum.clasicosRate}% efec.</span>}
+            </div>
+            <div className="bg-[#0e1812] border border-white/10 rounded-xl p-2.5">
+              <span className="text-[9.5px] uppercase text-gray-400 font-bold block">Finales (G-P)</span>
+              <span className="text-lg font-black font-mono text-amber-300">
+                {museum.finalsWon}-{museum.finalsLost}
+              </span>
+              {museum.finalsRate !== null && <span className="text-[10px] text-gray-400 block">{museum.finalsRate}% efec.</span>}
+            </div>
+            <div className="bg-[#0e1812] border border-white/10 rounded-xl p-2.5">
+              <span className="text-[9.5px] uppercase text-gray-400 font-bold block">Récords batidos</span>
+              <span className="text-lg font-black font-mono text-sky-300">{museum.brokenCount}</span>
+            </div>
+          </div>
+
+          {museum.bestSeason && (
+            <div className="p-3 rounded-xl bg-black/35 border border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="text-[10px] font-black uppercase text-emerald-300 block">⭐ Mejor temporada</span>
+                <span className="font-bold text-white">{museum.bestSeason.year} · {museum.bestSeason.clubName} ({museum.bestSeason.age} años)</span>
+              </div>
+              <span className="font-mono font-black text-[#22E748]">
+                {museum.isGk
+                  ? `${museum.bestSeason.cleanSheets || 0} VI · ${museum.bestSeason.matches} PJ`
+                  : `${museum.bestSeason.goals || 0} G · ${museum.bestSeason.assists || 0} A`}
+              </span>
+            </div>
+          )}
+
+          {museum.retiredJerseys.length > 0 && (
+            <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-400/35 space-y-1.5">
+              <span className="text-[10px] font-black uppercase text-amber-300 block">👕 Camisetas retiradas en la historia</span>
+              <div className="flex flex-wrap gap-1.5">
+                {museum.retiredJerseys.map(j => (
+                  <span key={j.clubId} className="px-2.5 py-1 rounded-lg bg-black/40 border border-amber-400/30 text-xs font-bold text-amber-100">
+                    #{j.shirt} en {j.clubName} ({j.seasons} temp.)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {museum.leaguesPlayed.length > 0 && (
+            <div className="p-3 rounded-xl bg-black/25 border border-white/5 space-y-1.5">
+              <span className="text-[10px] font-black uppercase text-gray-400 block">🌍 Ligas disputadas ({museum.clubsPlayed} clubes)</span>
+              <div className="flex flex-wrap gap-1.5">
+                {museum.leaguesPlayed.map(lg => (
+                  <span key={lg} className="px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[11px] font-semibold text-gray-200">{lg}</span>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}

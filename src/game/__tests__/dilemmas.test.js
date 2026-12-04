@@ -2,6 +2,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { resolveDilemmaOption, describeActions } from '../dilemmaEngine';
 import { DILEMMAS, getRandomDilemma } from '../../data/dilemmas';
 import { createInitialPlayer, normalizePlayer } from '../career';
+import { finalizeSeasonState } from '../season';
+import { getClubById } from '../../data/clubs';
 import { mockRandom } from './helpers';
 
 afterEach(() => vi.restoreAllMocks());
@@ -28,7 +30,67 @@ describe('dilemma data', () => {
 
   it('follow-up-only dilemmas never appear at random', () => {
     const followUps = new Set(DILEMMAS.filter(d => d.followUpOnly).map(d => d.id));
-    for (let i = 0; i < 500; i++) expect(followUps.has(getRandomDilemma(player(), []).id)).toBe(false);
+    const career = player();
+    for (let i = 0; i < 500; i++) expect(followUps.has(getRandomDilemma(career, []).id)).toBe(false);
+  });
+
+  it('position-restricted dilemmas match the player position (goalkeepers never get outfield-only dilemmas)', () => {
+    const gk = createInitialPlayer({ position: 'arquero', initialClubId: 451 });
+    const outfieldOnly = new Set(DILEMMAS.filter(d => d.positions && !d.positions.includes('arquero')).map(d => d.id));
+    for (let i = 0; i < 300; i++) {
+      const d = getRandomDilemma(gk, []);
+      expect(outfieldOnly.has(d.id)).toBe(false);
+    }
+  });
+
+  it('contextual dilemmas only appear when context matches and clasicosLost tracks derby defeats', () => {
+    const saPlayer = player();
+    const loanOnly = new Set(DILEMMAS.filter(d => d.context === 'loan').map(d => d.id));
+    const euOnly = new Set(DILEMMAS.filter(d => d.context === 'europe').map(d => d.id));
+    for (let i = 0; i < 150; i++) {
+      const id = getRandomDilemma(saPlayer, []).id;
+      expect(loanOnly.has(id)).toBe(false);
+      expect(euOnly.has(id)).toBe(false);
+    }
+
+    // Loan player can draw loan dilemmas; European player can draw Europe dilemmas (and never SA ones)
+    const onLoan = { ...saPlayer, loan: { parentClubId: 451, parentClubName: 'Boca', parentIdolatry: 20, year: 2026 } };
+    const sawLoan = Array.from({ length: 40 }, () => getRandomDilemma(onLoan, []).context).includes('loan');
+    expect(sawLoan).toBe(true);
+
+    const inEurope = { ...saPlayer, currentClub: getClubById(5001) };
+    const saOnly = new Set(DILEMMAS.filter(d => d.context === 'south_america').map(d => d.id));
+    let sawEu = false;
+    for (let i = 0; i < 40; i++) {
+      const d = getRandomDilemma(inEurope, []);
+      expect(saOnly.has(d.id)).toBe(false);
+      if (d.context === 'europe') sawEu = true;
+    }
+    expect(sawEu).toBe(true);
+
+    // Losing two derbies increments clasicosLost and unlocks clasico_slump dilemma
+    const { next } = finalizeSeasonState(saPlayer, {
+      matches: 30, goals: 10, assists: 5, cleanSheets: 0, earnings: 50000,
+      keyMatches: [
+        { kind: 'clasico', won: false, stakes: { lose: {} } },
+        { kind: 'clasico', won: false, stakes: { lose: {} } },
+      ],
+    }, { finals: [] });
+    expect(next.clasicosLost).toBe(2);
+    const sawSlump = Array.from({ length: 40 }, () => getRandomDilemma(next, []).context).includes('clasico_slump');
+    expect(sawSlump).toBe(true);
+  });
+
+  it('family child dilemma fires between 24 and 28 and updates player.family', () => {
+    const young = { ...player(), age: 21 };
+    expect(Array.from({ length: 100 }, () => getRandomDilemma(young, []).id)).not.toContain('familia_llegada_hijo');
+
+    const fatherAge = { ...player(), age: 26, family: { partner: 'Estable', hasChild: false, childBornAge: null, childMentored: false } };
+    const [d, o] = option('familia_llegada_hijo', 0);
+    const { next } = resolveDilemmaOption(fatherAge, d, o);
+    expect(next.family.hasChild).toBe(true);
+    expect(next.family.childBornAge).toBe(26);
+    expect(Array.from({ length: 60 }, () => getRandomDilemma(next, []).id)).not.toContain('familia_llegada_hijo');
   });
 });
 

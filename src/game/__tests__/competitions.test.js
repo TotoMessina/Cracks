@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   qualificationForPosition, computeQualification, getContinentalEntry, simulateContinental, simulateDomesticCup,
-  leagueOutcome, buildFinals, domesticCupName, estimatedQualification, TITLE_WEIGHT,
+  simulateNationalTournament, leagueOutcome, buildFinals, domesticCupName, estimatedQualification, TITLE_WEIGHT,
 } from '../competitions';
 import { CLUBS, findClub, getLeague } from '../../data/clubs';
 import { createInitialPlayer, normalizePlayer, simulateSeasonMatches } from '../career';
@@ -136,5 +136,29 @@ describe('season with several finals', () => {
     });
     expect(recap.leagueStanding.position).toBe(1);
     expect(recap.leagueStanding.miniTable[0].name).toBe('Boca');
+  });
+});
+
+describe('national team major tournament', () => {
+  it('simulates a real 4-country group and knockout bracket to a real final opponent', () => {
+    mockRandom(0.01); // win every match
+    const wc = simulateNationalTournament({ countryId: 'ar', overall: 86, isCaptain: true, isWorldCup: true });
+    expect(wc.groupTable).toHaveLength(4);
+    expect(wc.groupTable.some(r => r.isPlayer && r.id === 'ar')).toBe(true);
+    expect(wc.advanced).toBe(true);
+    expect(wc.knockoutLog.map(k => k.round)).toEqual(['Octavos de final', 'Cuartos de final', 'Semifinal']);
+    expect(wc.reachedFinal).toBe(true);
+    expect(wc.finalOpponent?.id).toBeTruthy();
+    expect(wc.finalOpponent.id).not.toBe('ar');
+    expect(wc.matches).toBe(7);
+  });
+
+  it('can be eliminated in group stage with 3 matches played', () => {
+    mockRandom(0.99); // lose every match
+    const copa = simulateNationalTournament({ countryId: 'cl', overall: 70, isWorldCup: false });
+    expect(copa.groupTable).toHaveLength(4);
+    expect(copa.advanced).toBe(false);
+    expect(copa.reached).toBe('Fase de grupos');
+    expect(copa.matches).toBe(3);
   });
 });

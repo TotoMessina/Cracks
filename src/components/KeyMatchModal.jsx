@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
-import PenaltyMinigame from './minigames/PenaltyMinigame';
-import TrileMinigame from './minigames/TrileMinigame';
-import GoalkeeperMinigame from './minigames/GoalkeeperMinigame';
-import FreeKickMinigame from './minigames/FreeKickMinigame';
-import HeaderMinigame from './minigames/HeaderMinigame';
+import MinigameArena from './minigames/MinigameArena';
+import LiveMatchChronicle from './LiveMatchChronicle';
 import ClubShield from './ClubShield';
 import Flag from './Flag';
 import { getClubById } from '../data/clubs';
 import { describeEffects } from '../game/effects';
-import { getKeyStat, getConditionBonus, adjustMinigame } from '../game/career';
+import { getStatForMinigame, getConditionBonus, adjustMinigame, personaClasicoBonus, getPersonaProfile, MINIGAME_LABEL } from '../game/career';
+import { traitMinigameBonus } from '../game/traits';
 import { sound } from '../utils/audio';
 
 const KIND_STYLE = {
@@ -19,10 +17,6 @@ const KIND_STYLE = {
   supercup: 'text-amber-200 bg-amber-500/10 border-amber-400/40',
   continental_supercup: 'text-amber-200 bg-amber-500/10 border-amber-400/40',
   intercontinental: 'text-yellow-200 bg-yellow-500/15 border-yellow-400/60',
-};
-
-const MINIGAME_LABEL = {
-  penalty: 'Penal', freekick: 'Tiro libre', header: 'Cabezazo', trile: 'Cábala', goalkeeper: 'Atajada',
 };
 
 function Stakes({ player, effects, positive }) {
@@ -39,15 +33,17 @@ function Stakes({ player, effects, positive }) {
  * Plays one key match: intro screen (play it or auto-simulate) -> minigame -> onDone(won, auto).
  */
 export default function KeyMatchModal({ event, player, index, total, onDone, autoResolve }) {
-  const [phase, setPhase] = useState('intro'); // intro | playing | auto
+  const [phase, setPhase] = useState('intro'); // intro | live | playing | auto
   const [autoWon, setAutoWon] = useState(null);
+  const [liveBonus, setLiveBonus] = useState(0);
 
   const club = player.currentClub;
   const opponentClub = event.opponentClubId ? getClubById(event.opponentClubId) : null;
   const isNational = event.kind === 'seleccion';
-  const playerStat = player.stats?.[getKeyStat(player.position)] || 75;
+  const playerStat = getStatForMinigame(player, event.minigame);
   const cond = getConditionBonus(player.form || 0, player.energy ?? 100);
-  const adjusted = adjustMinigame(player, event.difficulty, cond.total);
+  const clasicoBonus = event.kind === 'clasico' ? personaClasicoBonus(player) : 0;
+  const adjusted = adjustMinigame(player, event.difficulty, cond.total + clasicoBonus + traitMinigameBonus(player, event.minigame) + liveBonus);
 
   const common = {
     title: `${event.title} · ${event.context}`,
@@ -94,6 +90,11 @@ export default function KeyMatchModal({ event, player, index, total, onDone, aut
             {event.nemesis && (
               <span className="inline-block text-[11px] font-black uppercase px-2 py-0.5 rounded-full border border-red-500/50 bg-red-500/10 text-red-300">😤 Duelo con tu némesis</span>
             )}
+            {clasicoBonus > 0 && (
+              <span className="inline-block text-[11px] font-black uppercase px-2 py-0.5 rounded-full border border-orange-500/50 bg-orange-500/10 text-orange-300 ml-1">
+                {getPersonaProfile(player.persona).icon} {getPersonaProfile(player.persona).label}: +{clasicoBonus}% en clásicos
+              </span>
+            )}
             <p className="text-base sm:text-lg font-black text-white">{event.context}</p>
             <p className="text-xs text-gray-400">
               Te toca: <strong className="text-white">{MINIGAME_LABEL[event.minigame]}</strong> · Dificultad{' '}
@@ -120,8 +121,8 @@ export default function KeyMatchModal({ event, player, index, total, onDone, aut
               </div>
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
-              <button onClick={() => { sound.playWhistle(); setPhase('playing'); }} className="btn-primary flex-1">
-                ¡Lo juego yo! ➔
+              <button onClick={() => { sound.playWhistle(); setPhase('live'); }} className="btn-primary flex-1">
+                🎙️ ¡Lo juego yo! (Minuto a minuto) ➔
               </button>
               <button onClick={handleAuto} className="flex-1 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-sm font-bold text-gray-200 cursor-pointer">
                 Simularlo
@@ -130,13 +131,20 @@ export default function KeyMatchModal({ event, player, index, total, onDone, aut
           </div>
         )}
 
+        {phase === 'live' && (
+          <LiveMatchChronicle
+            kind={event.kind}
+            position={player.position}
+            opponentName={opponentClub?.shortName || event.opponentName || 'el rival'}
+            ctaLabel={`Definir en ${MINIGAME_LABEL[event.minigame]} ➔`}
+            onComplete={(chronicle) => { setLiveBonus(chronicle.bonus || 0); setPhase('playing'); }}
+            onSkip={(chronicle) => { setLiveBonus(chronicle.bonus || 0); setPhase('playing'); }}
+          />
+        )}
+
         {phase === 'playing' && (
           <div className="animate-fadeIn">
-            {event.minigame === 'penalty' && <PenaltyMinigame {...common} />}
-            {event.minigame === 'freekick' && <FreeKickMinigame {...common} />}
-            {event.minigame === 'header' && <HeaderMinigame {...common} />}
-            {event.minigame === 'trile' && <TrileMinigame {...common} />}
-            {event.minigame === 'goalkeeper' && <GoalkeeperMinigame {...common} />}
+            <MinigameArena type={event.minigame} {...common} />
           </div>
         )}
 

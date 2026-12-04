@@ -1,28 +1,38 @@
 import React, { useState } from 'react';
 import ClubShield from './ClubShield';
+import PersonalTransferImpact from './PersonalTransferImpact';
 import { AlertOctagon, Check, X } from 'lucide-react';
 import { sound } from '../utils/audio';
-import { signingBonus, offerSignsContract, negotiationOdds, NEGOTIATION_ASKS } from '../game/career';
+import { signingBonus, offerSignsContract, negotiationOdds, NEGOTIATION_ASKS, SHIRT_OPTIONS, iconicShirtFor, canRequestTransfer } from '../game/career';
 import { CLAUSE_OPTIONS, DEFAULT_TERMS, salaryWithTerms, getAgent } from '../game/agents';
+import { evaluateClubOffer } from '../game/scouting';
 
 export default function TransfersModal({
   player,
   offers = [],
   onAcceptOffer,
   onNegotiate,
+  onRequestTransfer,
   loanEnd = false,
   isFreeAgent = true,
   released = false,
+  precontractArrival = false,
   yearsRange = { min: 1, max: 4, suggested: 3 },
 }) {
   const [selectedOfferIndex, setSelectedOfferIndex] = useState(() => Math.max(0, offers.findIndex(o => !o.withdrawn)));
   const [years, setYears] = useState(yearsRange.suggested);
   const [terms, setTerms] = useState(DEFAULT_TERMS);
+  const [shirtNumber, setShirtNumber] = useState(() => player?.shirtNumber || iconicShirtFor(player?.position));
   const [panel, setPanel] = useState(null); // 'clauses' | 'negotiate' | null
+  const [showScoutReport, setShowScoutReport] = useState(true);
   const togglePanel = (id) => { sound.playClick(); setPanel(p => (p === id ? null : id)); };
   const [showRivalConfirmation, setShowRivalConfirmation] = useState(false);
 
+  const shirtPool = SHIRT_OPTIONS[player?.position] || SHIRT_OPTIONS.delantero;
+  const iconicShirt = iconicShirtFor(player?.position);
+
   const selectedOffer = offers[selectedOfferIndex] || offers[0];
+  const scoutReport = selectedOffer && player ? evaluateClubOffer(player, selectedOffer) : null;
   const signs = offerSignsContract(selectedOffer);
   const maxYears = Math.max(yearsRange.min, selectedOffer?.maxYears ?? yearsRange.max);
   const effectiveYears = Math.min(years, maxYears);
@@ -51,7 +61,7 @@ export default function TransfersModal({
       return;
     }
     sound.playFanfare();
-    onAcceptOffer(selectedOffer, effectiveYears, terms);
+    onAcceptOffer(selectedOffer, effectiveYears, terms, shirtNumber);
   };
 
   return (
@@ -65,13 +75,15 @@ export default function TransfersModal({
         {/* Header */}
         <div className="text-center mb-3 sm:mb-6">
           <span className="text-[10px] sm:text-xs uppercase font-black tracking-widest text-[#22E748] bg-[#22E748]/10 px-3 py-1 rounded-full border border-[#22E748]/20">
-            {loanEnd ? 'Mercado de pases · Fin del préstamo' : released ? 'Mercado de pases · Tu club descendió' : isFreeAgent ? 'Mercado de pases · Contrato terminado' : 'Mercado de pases · Contrato vigente'}
+            {precontractArrival ? 'Mercado de pases · Precontrato cumplido' : loanEnd ? 'Mercado de pases · Fin del préstamo' : released ? 'Mercado de pases · Tu club descendió' : isFreeAgent ? 'Mercado de pases · Contrato terminado' : 'Mercado de pases · Contrato vigente'}
           </span>
           <h2 className="text-xl md:text-3xl font-black text-white mt-2 leading-tight">
-            {loanEnd ? 'Terminó tu préstamo: ¿volvés?' : released ? 'Descendiste: ¿te vas o te quedás?' : isFreeAgent ? 'Sos libre: elegí tu próximo contrato' : '¡Hay interés por vos!'}
+            {precontractArrival ? `¡Arrancás en ${offers[0]?.club?.name || 'tu nuevo club'}!` : loanEnd ? 'Terminó tu préstamo: ¿volvés?' : released ? 'Descendiste: ¿te vas o te quedás?' : isFreeAgent ? 'Sos libre: elegí tu próximo contrato' : '¡Hay interés por vos!'}
           </h2>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            {loanEnd
+            {precontractArrival
+              ? 'Tu contrato anterior terminó y ya está todo firmado para sumarte a tu nuevo destino.'
+              : loanEnd
               ? 'Volvé a tu club con más rodaje o quedate donde jugás todos los domingos.'
               : released
               ? 'Por la cláusula de descenso te podés ir gratis. Quedarte para devolver al club a primera suma mucha idolatría (+12).'
@@ -79,6 +91,18 @@ export default function TransfersModal({
               ? 'Se terminó tu contrato. Podés renovar o irte gratis a otro club.'
               : 'Todavía tenés contrato, pero llegaron propuestas. Podés quedarte tranquilo o aceptar.'}
           </p>
+          {player?.lastAgentSearchReport && (
+            <p className="mt-2 text-xs text-sky-200" role="status">{player.lastAgentSearchReport.label} · {player.lastAgentSearchReport.text}</p>
+          )}
+          {!isFreeAgent && !loanEnd && !precontractArrival && onRequestTransfer && canRequestTransfer(player) && (
+            <button
+              type="button"
+              onClick={onRequestTransfer}
+              className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-500/40 bg-amber-950/30 hover:border-amber-400 text-[11px] font-bold text-amber-300 cursor-pointer transition-all"
+            >
+              🏷️ ¿Querés forzar tu salida? Pedir pase (DT -15 · Idolatría -8)
+            </button>
+          )}
         </div>
 
         {/* Offers List */}
@@ -121,6 +145,7 @@ export default function TransfersModal({
                       <h3 className="text-sm sm:text-base font-black text-white leading-tight">
                         {club.name}
                       </h3>
+                      {offer.agentTarget && <span className="text-[10px] font-bold text-sky-200">Destino pedido</span>}
                       {offer.isStay && (
                         <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-white/5 text-gray-300 border border-white/15">
                           Contrato vigente
@@ -146,9 +171,29 @@ export default function TransfersModal({
                           Compra definitiva
                         </span>
                       )}
-                      {offer.paysClause && (
+                      {offer.transferListed && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/60">
+                          🏷️ Cláusula rebajada
+                        </span>
+                      )}
+                      {offer.paysClause && !offer.transferListed && (
                         <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-600/50">
                           Paga tu cláusula
+                        </span>
+                      )}
+                      {offer.isPrecontract && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-violet-950 text-violet-300 border border-violet-500/60">
+                          📝 Precontrato (próxima temp.)
+                        </span>
+                      )}
+                      {offer.isPrecontractArrival && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/60">
+                          ✈️ Precontrato cumplido
+                        </span>
+                      )}
+                      {offer.isHomecoming && (
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-500/50">
+                          🏠 Vuelta a casa
                         </span>
                       )}
                       {offer.isRival && (
@@ -161,6 +206,13 @@ export default function TransfersModal({
                     <p className="text-[11px] sm:text-xs text-gray-400 mt-0.5 max-w-md line-clamp-2 sm:line-clamp-none leading-snug">
                       {offer.message}
                     </p>
+                    <PersonalTransferImpact player={player} club={club} detailed={isSelected} />
+                    {offer.role && (
+                      <p className="mt-1 text-[11px] text-gray-300">
+                        <strong className="text-sky-200">Rol previsto · {offer.role.label}</strong>
+                        {offer.role.description && !offer.isStay && !offer.isRenewal ? ` · ${offer.role.description}` : ''}
+                      </p>
+                    )}
                     {offer.negotiation && (
                       <p className={`text-[11px] font-bold mt-0.5 ${offer.negotiation.outcome === 'accepted' ? 'text-[#22E748]' : 'text-amber-300'}`}>
                         🤝 {offer.negotiation.text}
@@ -235,6 +287,115 @@ export default function TransfersModal({
           )
         )}
 
+        {selectedOffer?.isPrecontract && (
+          <div className="bg-violet-950/40 border border-violet-500/40 rounded-xl p-3 mb-4 text-xs text-violet-200 leading-snug">
+            📝 <strong>Precontrato anticipado:</strong> terminás este último año en {player.currentClub.shortName || player.currentClub.name} (DT -6, idolatría -4), cobrás la prima hoy y al terminar la temporada pasás directo a {selectedOffer.club.name}.
+          </div>
+        )}
+
+        {/* Club Scouting Evaluation (affected by agent quality) */}
+        {scoutReport && (
+          <div className="mb-3 sm:mb-5 rounded-2xl border border-sky-400/30 bg-[#0b1519] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => { sound.playClick(); setShowScoutReport(s => !s); }}
+              className="w-full px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-sky-950/30 hover:bg-sky-950/50 cursor-pointer text-left"
+              aria-expanded={showScoutReport}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-black uppercase tracking-wider text-sky-300">
+                  🔍 Evaluación de {selectedOffer.club.shortName || selectedOffer.club.name}
+                </span>
+                <span className="text-[10px] text-gray-400 font-mono truncate">
+                  {scoutReport.agentProfile.agentIcon} {scoutReport.agentProfile.agentName}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                  scoutReport.agentProfile.confidencePct >= 80
+                    ? 'bg-[#22E748]/15 border-[#22E748]/40 text-[#22E748]'
+                    : scoutReport.agentProfile.confidencePct >= 65
+                      ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                      : 'bg-red-500/15 border-red-400/40 text-red-300'
+                }`}>
+                  Precisión {scoutReport.agentProfile.confidencePct}% (±{scoutReport.agentProfile.marginPct}%)
+                </span>
+                <span className="text-[10px] text-gray-400">{showScoutReport ? '▲' : '▼'}</span>
+              </div>
+            </button>
+
+            {showScoutReport && (
+              <div className="p-3 sm:p-4 space-y-3 text-xs">
+                <p className="text-[11px] text-gray-300 leading-snug bg-black/30 px-2.5 py-1.5 rounded-lg border border-white/5">
+                  {scoutReport.agentProfile.note}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* Títulos y competencias */}
+                  <div className="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-1">
+                    <span className="text-[10px] font-black uppercase text-amber-300 block">🏆 Títulos en juego</span>
+                    <p className="text-gray-200"><strong className="text-white">Liga:</strong> {scoutReport.titles.leagueName}{scoutReport.titles.secondTier ? ' (2ª)' : ''}</p>
+                    <p className="text-gray-200"><strong className="text-white">Copa local:</strong> {scoutReport.titles.domesticCup}</p>
+                    <p className="text-gray-200">
+                      <strong className="text-white">Internacional:</strong>{' '}
+                      <span className={scoutReport.titles.continentalCertain ? 'text-sky-300 font-bold' : 'text-amber-300'}>
+                        {scoutReport.titles.continentalCup}
+                      </span>
+                    </p>
+                    <p className="text-gray-300">
+                      <strong className="text-white">Meta directiva:</strong> {scoutReport.titles.objectiveIcon} {scoutReport.titles.objective}
+                    </p>
+                  </div>
+
+                  {/* Situación económica & crecimiento/caída */}
+                  <div className="p-2.5 rounded-xl bg-black/30 border border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-black uppercase text-[#22E748]">💵 Economía y futuro</span>
+                      <span className="text-[10px] font-black text-white">{scoutReport.projection.trendLabel}</span>
+                    </div>
+                    <p className="text-gray-200">
+                      <strong>{scoutReport.economy.icon} {scoutReport.economy.label}</strong>
+                      <span className="text-gray-400"> · {scoutReport.economy.salaryPower}</span>
+                    </p>
+                    <p className="text-[10.5px] text-gray-400 leading-snug">{scoutReport.economy.desc}</p>
+
+                    <div className="space-y-1 pt-0.5">
+                      <div className="h-2 rounded-full overflow-hidden bg-black/60 flex">
+                        <div className="bg-[#22E748]" style={{ width: `${scoutReport.projection.grow}%` }} />
+                        <div className="bg-sky-400/70" style={{ width: `${scoutReport.projection.stable}%` }} />
+                        <div className="bg-red-500/80" style={{ width: `${scoutReport.projection.decline}%` }} />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono">
+                        <span className="text-[#22E748]">📈 {scoutReport.projection.grow}% crecer</span>
+                        <span className="text-sky-300">⚖️ {scoutReport.projection.stable}%</span>
+                        <span className="text-red-300">📉 {scoutReport.projection.decline}% caer</span>
+                      </div>
+                      {scoutReport.projection.reasons.length > 0 && (
+                        <p className="text-[10px] text-gray-400 leading-snug">
+                          Claves: {scoutReport.projection.reasons.join(' · ')}.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Otras variables deportivas */}
+                <div className="p-2.5 rounded-xl bg-black/30 border border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  <p className="text-gray-200"><strong className="text-white">DT actual:</strong> {scoutReport.sporting.coachLabel}</p>
+                  <p className="text-gray-200"><strong className="text-white">Minutos:</strong> {scoutReport.sporting.playingTime.label}</p>
+                  <p className="text-gray-200"><strong className="text-white">Exigencia:</strong> {scoutReport.sporting.pressureLabel}</p>
+                  <p className="text-gray-200"><strong className="text-white">Vidriera:</strong> {scoutReport.sporting.spotlightLabel}</p>
+                  {scoutReport.sporting.rivalsAtClub.length > 0 && (
+                    <p className="text-emerald-300 font-bold sm:col-span-2">
+                      🤝 En este plantel juega {scoutReport.sporting.rivalsAtClub.map(r => `${r.name} (${r.ovr})`).join(', ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Contract length */}
         {signs && (
           <div className="mb-3 sm:mb-5 p-2.5 sm:p-4 rounded-2xl bg-black/30 border border-white/10">
@@ -258,6 +419,29 @@ export default function TransfersModal({
                   {y} {y === 1 ? 'año' : 'años'}
                 </button>
               ))}
+            </div>
+            {/* Shirt number */}
+            <div className="mt-2.5 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase text-emerald-300">👕 Dorsal elegido</span>
+              <div className="flex items-center gap-1.5">
+                {shirtPool.map(num => {
+                  const active = shirtNumber === num;
+                  const isIconic = num === iconicShirt;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => { sound.playClick(); setShirtNumber(num); }}
+                      title={isIconic ? `Dorsal mítico #${num} (+2 Fama al firmar)` : `Dorsal #${num}`}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-black font-mono border cursor-pointer transition-all ${
+                        active ? 'bg-[#22E748] text-black border-[#22E748]' : 'bg-black/40 text-gray-300 border-white/10 hover:border-white/30'
+                      }`}
+                    >
+                      #{num}{isIconic ? ' ⭐' : ''}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             {/* Contract clauses */}
             <div className="mt-2.5 pt-2.5 border-t border-white/10 space-y-1.5">
@@ -338,7 +522,11 @@ export default function TransfersModal({
                 : 'bg-gradient-to-r from-[#22E748] to-[#16a34a] text-black hover:brightness-110 active:scale-98 cursor-pointer'
             }`}
           >
-            {selectedOffer?.isLoan
+            {selectedOffer?.isPrecontractArrival
+              ? `Presentarme en ${selectedOffer.club.shortName || selectedOffer.club.name} ➔`
+              : selectedOffer?.isPrecontract
+              ? "Firmar Precontrato (hoy cobrás prima) ➔"
+              : selectedOffer?.isLoan
               ? "Irme cedido ➔"
               : selectedOffer?.isLoanReturn
               ? `Volver a ${selectedOffer.club.shortName || selectedOffer.club.name} ➔`

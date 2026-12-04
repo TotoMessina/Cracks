@@ -4,11 +4,16 @@
 class SoundEngine {
   constructor() {
     this.ctx = null;
+    this.masterGain = null;
     this.muted = false;
+    this.volume = 1;
     try {
       this.muted = localStorage.getItem('el_idolo_sound_muted') === 'true';
+      const savedVol = parseFloat(localStorage.getItem('el_idolo_sound_volume'));
+      if (!Number.isNaN(savedVol)) this.volume = Math.max(0, Math.min(1, savedVol));
     } catch {
       this.muted = false;
+      this.volume = 1;
     }
   }
 
@@ -17,6 +22,11 @@ class SoundEngine {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        if (this.ctx.createGain) {
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.value = this.muted ? 0 : this.volume;
+          this.masterGain.connect(this.ctx.destination);
+        }
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -24,8 +34,35 @@ class SoundEngine {
     }
   }
 
+  getOut() {
+    return this.masterGain || this.ctx.destination;
+  }
+
+  getVolume() {
+    return this.volume;
+  }
+
+  setVolume(val) {
+    this.volume = Math.max(0, Math.min(1, val));
+    if (this.volume > 0 && this.muted) {
+      this.muted = false;
+      try { localStorage.setItem('el_idolo_sound_muted', 'false'); } catch {}
+    } else if (this.volume === 0 && !this.muted) {
+      this.muted = true;
+      try { localStorage.setItem('el_idolo_sound_muted', 'true'); } catch {}
+    }
+    if (this.masterGain) this.masterGain.gain.value = this.muted ? 0 : this.volume;
+    try { localStorage.setItem('el_idolo_sound_volume', String(this.volume)); } catch {}
+    return this.volume;
+  }
+
   toggleMute() {
     this.muted = !this.muted;
+    if (!this.muted && this.volume === 0) {
+      this.volume = 0.7;
+      try { localStorage.setItem('el_idolo_sound_volume', String(this.volume)); } catch {}
+    }
+    if (this.masterGain) this.masterGain.gain.value = this.muted ? 0 : this.volume;
     try {
       localStorage.setItem('el_idolo_sound_muted', String(this.muted));
     } catch {}
@@ -56,7 +93,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getOut());
 
     osc.start(t);
     osc.stop(t + 0.35);
@@ -80,7 +117,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getOut());
 
     osc.start(t);
     osc.stop(t + 0.16);
@@ -110,7 +147,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.8 + idx * 0.05);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.getOut());
       osc.start(t + idx * 0.08);
       osc.stop(t + 1.2);
     });
@@ -137,7 +174,7 @@ class SoundEngine {
 
       noise.connect(filter);
       filter.connect(noiseGain);
-      noiseGain.connect(this.ctx.destination);
+      noiseGain.connect(this.getOut());
       noise.start(t);
     } catch {}
   }
@@ -170,7 +207,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + note.time + note.dur);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.getOut());
       osc.start(t + note.time);
       osc.stop(t + note.time + note.dur + 0.05);
     });
@@ -195,7 +232,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.06 + 0.5);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.getOut());
 
       osc.start(t + idx * 0.06);
       osc.stop(t + idx * 0.06 + 0.55);
@@ -220,7 +257,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getOut());
     osc.start(t);
     osc.stop(t + 0.14);
   }
@@ -243,7 +280,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getOut());
     osc.start(t);
     osc.stop(t + 0.35);
   }
@@ -266,7 +303,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getOut());
     osc.start(t);
     osc.stop(t + 0.35);
   }
@@ -290,7 +327,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this.getOut());
       osc.start(t);
       osc.stop(t + 0.6);
     });
@@ -324,7 +361,7 @@ class SoundEngine {
 
       noise.connect(filter);
       filter.connect(noiseGain);
-      noiseGain.connect(this.ctx.destination);
+      noiseGain.connect(this.getOut());
       noise.start(t);
     } catch {}
   }
@@ -345,7 +382,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this.getOut());
     osc.start(t);
     osc.stop(t + 0.05);
   }

@@ -1,35 +1,30 @@
 import React, { useState, useEffect } from 'react';
 import confetti from 'canvas-confetti';
-import PenaltyMinigame from './minigames/PenaltyMinigame';
-import TrileMinigame from './minigames/TrileMinigame';
-import GoalkeeperMinigame from './minigames/GoalkeeperMinigame';
-import FreeKickMinigame from './minigames/FreeKickMinigame';
-import HeaderMinigame from './minigames/HeaderMinigame';
+import MinigameArena from './minigames/MinigameArena';
+import LiveMatchChronicle from './LiveMatchChronicle';
+import ClubShield from './ClubShield';
+import Flag from './Flag';
+import { CLUBS } from '../data/clubs';
 import { sound } from '../utils/audio';
-import { pickMinigameType, getConditionBonus, adjustMinigame, getDifficulty } from '../game/career';
+import { pickTournamentMinigames, getStatForMinigame, getConditionBonus, adjustMinigame, getDifficulty, MINIGAME_LABEL } from '../game/career';
+import { traitMinigameBonus } from '../game/traits';
 
 const ROUNDS_TO_WIN = 2; // best of 3
-
-const TYPE_LABEL = {
-  penalty: 'Penal',
-  freekick: 'Tiro libre',
-  header: 'Cabezazo',
-  trile: 'Cábala',
-  goalkeeper: 'Atajada',
-};
 
 export default function FinalSeries({ final, player, onFinish }) {
   const [round, setRound] = useState(0);
   const [results, setResults] = useState([]); // booleans
-  const [types] = useState(() => [0, 1, 2].map(() => pickMinigameType(player)));
+  const [types] = useState(() => pickTournamentMinigames(player));
   const baseEnergy = final.condition?.energy ?? 100;
   const canRest = !final.rested && baseEnergy < 70;
-  const [phase, setPhase] = useState(canRest ? 'prep' : 'play');
+  const [phase, setPhase] = useState(canRest ? 'prep' : 'play'); // prep | live | play
   const [rested, setRested] = useState(false);
+  const [liveBonus, setLiveBonus] = useState(0);
+  const [liveUsed, setLiveUsed] = useState(false);
   const energy = rested ? Math.min(100, baseEnergy + 20) : baseEnergy;
   const cond = getConditionBonus(final.condition?.form || 0, energy);
   const diff = getDifficulty(player);
-  const adjusted = adjustMinigame(player, final.difficulty || 'normal', (final.bonus || 0) + cond.total);
+  const adjusted = adjustMinigame(player, final.difficulty || 'normal', (final.bonus || 0) + cond.total + liveBonus);
   const totalBonus = adjusted.bonus;
   const fmt = (n) => `${n > 0 ? '+' : ''}${n}%`;
 
@@ -67,28 +62,45 @@ export default function FinalSeries({ final, player, onFinish }) {
     return wins === ROUNDS_TO_WIN - 1 || losses === ROUNDS_TO_WIN - 1;
   })();
 
+  const type = types[round];
+  const traitBoost = player ? traitMinigameBonus(player, type) : 0;
+  const roundBonus = totalBonus + traitBoost;
+  const isNational = final.stage === 'national';
+  const opponentClub = !isNational && final.opponent
+    ? CLUBS.find(c => c.name === final.opponent || c.shortName === final.opponent) || null
+    : null;
+  const opponentLabel = isNational
+    ? (final.opponentName || 'Rival')
+    : (opponentClub?.shortName || final.opponent || 'Rival');
+  const venue = isNational
+    ? 'Estadio de la Final Internacional'
+    : final.kind === 'continental'
+      ? `Sede Neutral · Final ${final.tournament}`
+      : (final.kind === 'league' ? (player?.currentClub?.stadium || opponentClub?.stadium) : (opponentClub?.stadium || player?.currentClub?.stadium));
+
   const common = {
     title: final.title,
     strikerName: player?.name || 'El crack',
-    bonus: totalBonus,
-    playerStat: final.playerStat || 75,
+    bonus: roundBonus,
+    playerStat: player ? getStatForMinigame(player, type) : (final.playerStat || 75),
     difficulty: adjusted.difficulty,
     onResult: handleRoundResult,
     continueLabel: isLastPossible ? 'Ver resultado final ➔' : 'Siguiente jugada ➔',
   };
-
-  const type = types[round];
 
   return (
     <div className="w-full max-w-2xl mx-auto max-h-[94vh] overflow-y-auto overscroll-contain px-1">
       {/* Scoreboard */}
       <div className="scoreboard mb-3">
         <div className="text-[10px] font-black uppercase tracking-[0.2em] text-[#F6B40E]">
-          {final.queue?.length > 1 ? `Final ${final.index + 1} de ${final.queue.length} · ` : ''}{final.stage === 'national' ? 'Selección · ' : ''}{final.title}
+          {final.queue?.length > 1 ? `Final ${final.index + 1} de ${final.queue.length} · ` : ''}{isNational ? 'Selección · ' : ''}{final.title}
         </div>
-        <div className="flex items-center justify-center gap-4 mt-1.5">
-          <span className="text-sm font-black text-white truncate max-w-[40%] text-right">{final.teamName}</span>
-          <div className="flex items-center gap-1.5">
+        <div className="flex items-center justify-center gap-3 sm:gap-4 mt-2">
+          <div className="flex items-center justify-end gap-2 min-w-0 flex-1">
+            <span className="text-xs sm:text-sm font-black text-white truncate text-right">{final.teamName}</span>
+            {isNational ? <Flag code={player?.country} size={22} /> : <ClubShield club={player?.currentClub} size={32} />}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
             {[0, 1, 2].map(i => (
               <span
                 key={i}
@@ -101,12 +113,18 @@ export default function FinalSeries({ final, player, onFinish }) {
               />
             ))}
           </div>
-          <span className="text-sm font-black text-gray-400">Rival</span>
+          <div className="flex items-center justify-start gap-2 min-w-0 flex-1">
+            {isNational
+              ? (final.opponentCountry ? <Flag code={final.opponentCountry} size={22} /> : null)
+              : <ClubShield club={opponentClub} size={32} />}
+            <span className="text-xs sm:text-sm font-black text-gray-300 truncate">{opponentLabel}</span>
+          </div>
         </div>
-        <div className="text-[11px] text-gray-400 mt-1">
+        <div className="text-[11px] text-gray-400 mt-1.5">
+          {venue && <span className="block text-[10px] text-gray-500 mb-0.5">🏟️ {venue}</span>}
           {decided
             ? 'Serie terminada'
-            : `Jugada ${round + 1} · ${TYPE_LABEL[type]} · Ganá 2 de 3 para levantar la copa`}
+            : `Jugada ${round + 1} · ${MINIGAME_LABEL[type]} · Ganá 2 de 3 para levantar la copa`}
         </div>
       </div>
 
@@ -144,6 +162,15 @@ export default function FinalSeries({ final, player, onFinish }) {
             </button>
           </div>
         </div>
+      ) : phase === 'live' ? (
+        <LiveMatchChronicle
+          kind={isNational ? 'seleccion' : final.kind || 'copa'}
+          position={player?.position || 'delantero'}
+          opponentName={opponentLabel}
+          ctaLabel="Comenzar serie de la Final ➔"
+          onComplete={(chronicle) => { setLiveBonus(chronicle.bonus || 0); setLiveUsed(true); setPhase('play'); }}
+          onSkip={(chronicle) => { setLiveBonus(chronicle.bonus || 0); setLiveUsed(true); setPhase('play'); }}
+        />
       ) : decided ? (
         <div className={`mg-card text-center animate-pop ${champion ? 'border-[#F6B40E]/60' : 'border-red-500/40'}`}>
           <div className="text-6xl mb-2">{champion ? '🏆' : '🥈'}</div>
@@ -160,12 +187,17 @@ export default function FinalSeries({ final, player, onFinish }) {
           </button>
         </div>
       ) : (
-        <div key={round} className="animate-fadeIn">
-          {type === 'penalty' && <PenaltyMinigame {...common} />}
-          {type === 'freekick' && <FreeKickMinigame {...common} />}
-          {type === 'header' && <HeaderMinigame {...common} />}
-          {type === 'trile' && <TrileMinigame {...common} />}
-          {type === 'goalkeeper' && <GoalkeeperMinigame {...common} />}
+        <div key={round} className="animate-fadeIn space-y-2.5">
+          {round === 0 && results.length === 0 && !liveUsed && (
+            <button
+              type="button"
+              onClick={() => { sound.playWhistle(); setPhase('live'); }}
+              className="w-full py-2 px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-bold text-emerald-200 cursor-pointer transition-all"
+            >
+              🎙️ Vivir crónica minuto a minuto de la Final (+impulso táctico antes de patear)
+            </button>
+          )}
+          <MinigameArena type={type} {...common} />
         </div>
       )}
     </div>

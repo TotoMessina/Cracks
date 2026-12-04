@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Trophy, Dumbbell, ShoppingBag, BookOpen, Volume2, VolumeX, Play, RotateCcw,
-  Coins, Save, Crown, Award, Briefcase, MoreHorizontal,
+  Coins, Save, Crown, Award, Briefcase, Globe, Menu,
 } from 'lucide-react';
 import { sound } from '../utils/audio';
 
@@ -34,7 +34,15 @@ export default function AppHeader({
   onOpen, // (modalName) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [volume, setVolume] = useState(() => sound.getVolume());
   const menuRef = useRef(null);
+
+  const handleSelectVolume = (nextVol) => {
+    const applied = sound.setVolume(nextVol);
+    setVolume(applied);
+    if ((applied === 0) !== isMuted) onToggleSound?.();
+    if (applied > 0) sound.playClick();
+  };
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -44,11 +52,12 @@ export default function AppHeader({
   }, [menuOpen]);
 
   const secondary = [
-    { id: 'hall', label: 'Salón de la Fama', Icon: Crown, accent: 'hover:text-yellow-400' },
-    { id: 'achievements', label: 'Logros', Icon: Award, accent: 'hover:text-[#22E748]' },
-    { id: 'manager', label: 'Modo DT', Icon: Briefcase, accent: 'hover:text-sky-400' },
-    { id: 'guide', label: 'Guía del juego', Icon: BookOpen, accent: 'hover:text-white' },
-    { id: 'newGame', label: 'Nueva carrera', Icon: RotateCcw, accent: 'hover:text-red-300' },
+    { id: 'quickCup', label: 'Torneo Rápido', hint: 'Copa o Mundial en 10 min', Icon: Trophy, color: 'text-amber-300' },
+    { id: 'manager', label: 'Modo DT', hint: 'Dirigí clubes tras el retiro', Icon: Briefcase, color: 'text-sky-400' },
+    { id: 'world', label: 'Atlas del Mundo', hint: 'Ligas, clubes y rankings', Icon: Globe, color: 'text-emerald-300' },
+    { id: 'hall', label: 'Salón de la Fama', hint: 'Tus carreras históricas', Icon: Crown, color: 'text-yellow-400' },
+    { id: 'achievements', label: 'Logros', hint: 'Hitos desbloqueados', Icon: Award, color: 'text-[#22E748]' },
+    { id: 'guide', label: 'Guía del juego', hint: 'Cómo funcionan las mecánicas', Icon: BookOpen, color: 'text-gray-300' },
   ];
 
   return (
@@ -59,7 +68,7 @@ export default function AppHeader({
             <div className="logo-badge">⚽</div>
             <div className="text-left leading-none">
               <span className="block font-display text-xl sm:text-2xl text-white tracking-wide">EL ÍDOLO</span>
-              <span className="block text-[9px] uppercase tracking-[0.25em] text-[#22E748] font-bold">Carrera de fútbol</span>
+              <span className="hidden sm:block text-[9px] uppercase tracking-[0.25em] text-[#22E748] font-bold">Carrera de fútbol</span>
             </div>
           </button>
 
@@ -79,45 +88,92 @@ export default function AppHeader({
           </nav>
 
           <div className="flex items-center gap-1.5">
-            <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-xs font-black" title="Monedas">
+            <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-xs font-black" title="Monedas de Potrero">
               <Coins className="w-3.5 h-3.5 text-amber-400" />
               <span>{player?.coins ?? 0}</span>
             </div>
+
+            <button
+              onClick={() => { sound.playClick(); onOpen('store'); }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 hover:text-[#22E748] transition-all cursor-pointer"
+              title="Tienda de Estilo & Sponsors"
+              aria-label="Tienda"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-[#22E748]" />
+              <span className="hidden sm:inline">Tienda</span>
+            </button>
+
             <IconButton onClick={() => onOpen('saves')} title={`Partidas guardadas (ranura #${activeSlot})`} accent="hover:text-amber-400">
               <Save className="w-4 h-4" />
             </IconButton>
-            <IconButton onClick={() => onOpen('store')} title="Tienda" accent="hover:text-[#22E748]">
-              <ShoppingBag className="w-4 h-4" />
-            </IconButton>
-
-            {/* Desktop: all buttons visible */}
-            {secondary.map(({ id, label, Icon, accent }) => (
-              <IconButton key={id} onClick={() => onOpen(id)} title={label} accent={accent} className="hidden lg:inline-flex">
-                <Icon className="w-4 h-4" />
-              </IconButton>
-            ))}
 
             <IconButton onClick={onToggleSound} title={isMuted ? 'Activar sonido' : 'Silenciar'}>
               {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-[#22E748]" />}
             </IconButton>
 
-            {/* Mobile / tablet: overflow menu */}
-            <div className="relative lg:hidden" ref={menuRef}>
-              <IconButton onClick={() => setMenuOpen(o => !o)} title="Más opciones">
-                <MoreHorizontal className="w-4 h-4" />
-              </IconButton>
+            <div className="relative" ref={menuRef}>
+              <button
+                onClick={() => { sound.playClick(); setMenuOpen(o => !o); }}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  menuOpen
+                    ? 'bg-white/15 border-white/25 text-white'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-200'
+                }`}
+                title="Más modos y opciones"
+                aria-label="Más opciones"
+                aria-expanded={menuOpen}
+              >
+                <Menu className="w-4 h-4" />
+                <span className="hidden sm:inline">Más</span>
+              </button>
               {menuOpen && (
-                <div className="absolute right-0 mt-2 w-52 rounded-2xl bg-[#0c1610] border border-white/10 shadow-2xl p-1.5 animate-pop origin-top-right">
-                  {secondary.map(({ id, label, Icon }) => (
+                <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-[#0c1610] border border-white/15 shadow-2xl p-1.5 animate-pop origin-top-right z-50">
+                  {secondary.map(({ id, label, hint, Icon, color }) => (
                     <button
                       key={id}
                       onClick={() => { sound.playClick(); setMenuOpen(false); onOpen(id); }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-bold text-gray-200 hover:bg-white/5 cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left hover:bg-white/5 transition-colors cursor-pointer"
                     >
-                      <Icon className="w-4 h-4 text-gray-400" />
-                      {label}
+                      <Icon className={`w-4 h-4 shrink-0 ${color}`} />
+                      <div className="min-w-0">
+                        <span className="block text-xs font-bold text-white leading-tight">{label}</span>
+                        <span className="block text-[10px] text-gray-400 leading-tight truncate">{hint}</span>
+                      </div>
                     </button>
                   ))}
+                  <div className="my-1 border-t border-white/10" />
+                  <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-gray-400">Volumen</span>
+                    <div className="flex items-center gap-1">
+                      {[
+                        { label: '0%', val: 0 },
+                        { label: '50%', val: 0.5 },
+                        { label: '100%', val: 1 },
+                      ].map(opt => {
+                        const active = isMuted ? opt.val === 0 : Math.abs(volume - opt.val) < 0.25 && opt.val > 0;
+                        return (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => handleSelectVolume(opt.val)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-black cursor-pointer transition-colors ${
+                              active ? 'bg-[#22E748] text-black' : 'bg-white/5 text-gray-300 hover:bg-white/15'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    onClick={() => { sound.playClick(); setMenuOpen(false); onOpen('newGame'); }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left hover:bg-red-500/10 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 shrink-0 text-red-400" />
+                    <span className="text-xs font-bold text-red-300">Nueva carrera</span>
+                  </button>
                 </div>
               )}
             </div>

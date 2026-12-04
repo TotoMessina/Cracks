@@ -24,30 +24,25 @@ export default function HeaderMinigame({
   const sweetSpotMin = 50 - Math.round((playerStat - 60) * 0.15) - Math.min(8, Math.round(bonus * 0.8));
   const sweetSpotMax = 68 + Math.round((playerStat - 60) * 0.15) + Math.min(8, Math.round(bonus * 0.8));
 
-  const handleTimeExpired = () => {
-    setGameState('finished');
-    sound.playBuzzer();
-    setCommentary("¡LLEGASTE TARDE AL SALTO! El central rival despejó el centro con comodidad.");
-    setIsGoal(false);
-  };
-
   // Cross flight animation
   useEffect(() => {
     if (gameState !== 'cross_in_flight') return;
+    let progress = 0;
 
     const interval = setInterval(() => {
-      setBallProgress(prev => Math.min(100, prev + 2));
+      progress = Math.min(100, progress + 2);
+      setBallProgress(progress);
+      if (progress >= 100) {
+        clearInterval(interval);
+        setGameState('finished');
+        sound.playBuzzer();
+        setCommentary("¡LLEGASTE TARDE AL SALTO! El central rival despejó el centro con comodidad.");
+        setIsGoal(false);
+      }
     }, crossSpeed);
 
     return () => clearInterval(interval);
   }, [gameState, crossSpeed]);
-
-  // Ball arrived without jumping -> defender clears it
-  useEffect(() => {
-    if (gameState === 'cross_in_flight' && ballProgress >= 100) {
-      handleTimeExpired();
-    }
-  }, [ballProgress, gameState]);
 
   const handleStartCross = () => {
     sound.playWhistle();

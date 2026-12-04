@@ -1,6 +1,6 @@
 import React from 'react';
 import { BookOpen, X, Trophy, Shield, Zap, AlertTriangle, Sparkles, Calendar, Target, Coins, TrendingUp, Star } from 'lucide-react';
-import { RETIREMENT_AGE, VOLUNTARY_RETIREMENT_AGE, TRAINING_REWARDS_PER_SEASON } from '../game/career';
+import { VOLUNTARY_RETIREMENT_AGE, TRAINING_REWARDS_PER_SEASON } from '../game/career';
 import { STATUE_IDOLATRY, STATUE_MIN_SEASONS } from '../game/effects';
 
 function Section({ icon, title, children, tone = 'bg-[#0e1712] border-white/5', titleClass = 'text-white' }) {
@@ -42,9 +42,8 @@ export default function GuideModal({ onClose, onOpenTutorial }) {
         <div className="py-5 overflow-y-auto space-y-4 text-sm text-gray-300 pr-1">
           <Section icon={<Zap className="w-4 h-4 text-[#22E748]" />} title="¿De qué se trata?">
             <p>
-              Arrancás a los 16 años en un club chico y jugás temporada por temporada hasta los {RETIREMENT_AGE}
-              {' '}(en <strong>Modo Ultra</strong>, solo 2 temporadas). Desde los {VOLUNTARY_RETIREMENT_AGE} podés colgar los botines cuando quieras.
-              Cada decisión cuenta: no hay vuelta atrás.
+              Arrancás a los 16 años y jugás temporada por temporada. Cada puesto envejece distinto. En el tramo final, tu físico, tus minutos y tus opciones de contrato marcan si podés seguir.
+              Desde los {VOLUNTARY_RETIREMENT_AGE} podés colgar los botines por decisión propia. El <strong>Modo Ultra</strong> dura dos temporadas.
             </p>
           </Section>
 
@@ -73,7 +72,7 @@ export default function GuideModal({ onClose, onOpenTutorial }) {
               <li><strong className="text-white">Plan de minutos:</strong> rotar (menos partidos, menos desgaste y lesiones), normal o jugar todo (más goles y el DT contento, pero terminás fundido). Si arrancás una temporada con menos de 70% de energía rendís menos, y la energía con la que terminás el año pesa en las finales.</li>
               <li><strong className="text-white">Preparación táctica:</strong> gastá monedas en ventaja para la final, concentración (+1 forma) o fisio (+energía, menos lesiones).</li>
               <li><strong className="text-white">Partidos clave:</strong> el clásico (o un partido decisivo) y a veces una noche de copa o un partido de la Selección. Los jugás con un minijuego o los simulás: ganarlos suma idolatría, confianza del DT y chances de llegar a la final; perderlos resta.</li>
-              <li><strong className="text-white">Temporada:</strong> se juegan la liga, la copa nacional y, si tu club clasificó, la copa internacional. Las finales las jugás vos, una detrás de otra.</li>
+              <li><strong className="text-white">Temporada en 2 semestres:</strong> primero jugás la 1ª rueda (hasta la fecha 19), ves la tabla parcial, tu racha y podés reajustar minutos. Si el DT te tiene borrado (&lt;40), se abre el <strong className="text-white">Pase de Invierno</strong> para salir cedido la 2ª rueda. Las finales las jugás vos, una detrás de otra.</li>
               <li><strong className="text-white">Receso:</strong> un dilema, después el mercado de pases y vuelta a la pretemporada. Ojo con los dilemas: algunos te cambian de club, te dejan sanciones o secuelas para el año siguiente, o vuelven a aparecer temporadas después. Todo queda guardado aunque cierres la página.</li>
             </ol>
           </Section>
@@ -96,8 +95,9 @@ export default function GuideModal({ onClose, onOpenTutorial }) {
               <li>⚽ <strong className="text-white">Penal:</strong> tocá un palo cuando la aguja esté en la zona verde (← ↑ →).</li>
               <li>🎯 <strong className="text-white">Tiro libre:</strong> elegí ángulo y comba (rosca equilibrada, fuerte seco que vence al arquero, tres dedos que lo engaña) y frená la aguja.</li>
               <li>🗣️ <strong className="text-white">Cabezazo:</strong> saltá (Espacio) cuando el centro pasa por la zona verde.</li>
+              <li>⚡ <strong className="text-white">Gambeta 1v1 / Pase filtrado / Salida aérea:</strong> jugadas específicas según tu puesto (9, 10 o arquero).</li>
               <li>🧤 <strong className="text-white">Atajada:</strong> mirá hacia dónde sale la pelota y tirate a ese rincón (Q / E / A / D) antes de que entre.</li>
-              <li>🏆 <strong className="text-white">Trile:</strong> seguí con la vista el vaso que tiene la copa mientras se mezclan.</li>
+              <li>🃏 <strong className="text-white">Torneos clásicos:</strong> en finales y copas también aparecen <strong>Mano de Truco</strong>, <strong>Ta-Te-Ti</strong>, <strong>Memotest</strong>, <strong>Piedra, Papel o Tijera</strong> y <strong>El Trile</strong>.</li>
             </ul>
             <p>Tu atributo clave (Definición, Pegada o Reflejos) agranda la zona verde o te da más tiempo, y la dificultad sube en Libertadores, Champions y Mundial. Tu <strong className="text-white">forma</strong> (±4% por punto) y tu <strong className="text-white">energía</strong> (+3% si estás fresco, hasta −10% si llegás fundido) también suman o restan; si llegás cansado a una final podés cuidarte la semana previa. En la pestaña <strong className="text-white">Entrenar</strong> podés practicar y ganar 🪙 2 por acierto ({TRAINING_REWARDS_PER_SEASON} premios por temporada).</p>
           </Section>
@@ -135,8 +135,8 @@ export default function GuideModal({ onClose, onOpenTutorial }) {
               Firmás contratos de 1 a 5 años (los pibes pueden firmar más largo, los veteranos menos). El sueldo queda fijo hasta que termina:
               un contrato largo te protege si bajás el nivel, pero si mejorás vas a cobrar menos de lo que valés. Mientras tengas contrato no vas al mercado:
               solo te vas si un club más grande paga tu cláusula, o tu club te ofrece renegociar si cobrás muy por debajo de tu nivel.
-              Cuando se termina, sos libre de elegir club (renovar suma algo de idolatría). Los clubes grandes y las ligas más ricas pagan mucho más,
-              y ganar una final suma un premio extra. Con la plata comprás mejoras permanentes en la tienda.
+              Cuando se termina, sos libre de elegir club (o firmar un <strong className="text-white">precontrato</strong> en tu último año, o pedir transferencia desde tu agente). Los clubes grandes y las ligas más ricas pagan mucho más,
+              y ganar una final suma un premio extra. En la Tienda firmás <strong className="text-white">sponsors</strong>, comprás propiedades, negocios con rentas variables y aportes al club (ojo con el mantenimiento e impuestos anuales).
             </p>
           </Section>
 

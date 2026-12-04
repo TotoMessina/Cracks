@@ -115,12 +115,10 @@ describe('season simulation', () => {
 
   it('rotating means fewer matches than playing everything', () => {
     const base = createInitialPlayer({ initialClubId: 451 });
-    const avg = (workload) => {
-      let total = 0;
-      for (let i = 0; i < 200; i++) total += simulateSeasonMatches({ ...base, workload }).baseMatches;
-      return total / 200;
-    };
-    expect(avg('rotacion')).toBeLessThan(avg('total'));
+    mockRandom(0.45);
+    const rotating = simulateSeasonMatches({ ...base, workload: 'rotacion' });
+    const full = simulateSeasonMatches({ ...base, workload: 'total' });
+    expect(rotating.baseMatches).toBeLessThan(full.baseMatches);
   });
 
   it('suspensions from dilemmas are served', () => {

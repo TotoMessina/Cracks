@@ -12,6 +12,9 @@ export const EFFECT_LABELS = {
   agilidad: 'Agilidad',
   salida: 'Salida',
   mando: 'Mando',
+  marca: 'Marca',
+  cruce: 'Cruce',
+  juego_aereo: 'Juego aéreo',
   idolatria: 'Idolatría',
   idolatry: 'Idolatría',
   fama: 'Fama',
@@ -27,9 +30,10 @@ export const EFFECT_LABELS = {
   lockerRoomChemistry: 'Vestuario',
   energia: 'Energía',
   energy: 'Energía',
+  persona: 'Perfil público',
 };
 
-const STAT_KEYS = ['definicion', 'potencia', 'gambeta', 'resistencia', 'pegada', 'liderazgo', 'reflejos', 'agilidad', 'salida', 'mando'];
+const STAT_KEYS = ['definicion', 'potencia', 'gambeta', 'resistencia', 'pegada', 'liderazgo', 'reflejos', 'agilidad', 'salida', 'mando', 'marca', 'cruce', 'juego_aereo'];
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
 
@@ -90,7 +94,11 @@ export function describeEffects(player, effects = {}) {
       const converted = target && target !== key && STAT_KEYS.includes(key);
       return {
         key,
-        label: converted ? `${EFFECT_LABELS[target]} (por ${EFFECT_LABELS[key]})` : (EFFECT_LABELS[key] || key),
+        label: converted
+          ? `${EFFECT_LABELS[target]} (por ${EFFECT_LABELS[key]})`
+          : key === 'persona'
+            ? (value > 0 ? 'Perfil (Ejemplar)' : 'Perfil (Polémico)')
+            : (EFFECT_LABELS[key] || key),
         value,
         text: formatEffectValue(key, value),
         applies: Boolean(target),
@@ -132,6 +140,9 @@ export function applyEffects(player, effects = {}) {
         break;
       case 'energia':
         next.energy = clamp((next.energy ?? 100) + v, 0, 100);
+        break;
+      case 'persona':
+        next.persona = clamp((next.persona ?? 0) + v, -100, 100);
         break;
       default:
         break;
