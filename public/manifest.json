@@ -1,14 +1,40 @@
 {
+  "id": "/",
   "name": "El Ídolo: Hacé tu carrera de futbolista",
   "short_name": "El Ídolo",
-  "description": "Simulador roguelike de carrera futbolística: de pibe a leyenda.",
+  "description": "Simulador roguelike de carrera futbolística: de pibe a leyenda. Jugable 100% sin conexión.",
   "lang": "es",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "background_color": "#040705",
   "theme_color": "#040705",
   "orientation": "any",
+  "categories": ["games", "sports"],
+  "shortcuts": [
+    {
+      "name": "Torneo Rápido",
+      "short_name": "Torneo",
+      "description": "Jugá una Copa o Mundial en minutos",
+      "url": "/?action=quickCup",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Agencia de Sponsors",
+      "short_name": "Sponsors",
+      "description": "Negociá contratos por rubro",
+      "url": "/?action=sponsors",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Modo DT",
+      "short_name": "Modo DT",
+      "description": "Dirigí clubes desde el banco",
+      "url": "/?action=manager",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

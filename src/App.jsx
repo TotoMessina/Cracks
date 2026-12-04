@@ -87,6 +87,7 @@ import { changeClubLockerRoom, TEAMMATE_ACTIONS, resolveTeammateAction } from '.
 import { getPersonalHeir, getPersonalLife, getRetirementProjectEffects, movePersonalLife } from './game/personalLife';
 import { applyFreeTimeAction, getFreeTimeWindow } from './game/freeTime';
 import { sound } from './utils/audio';
+import { readLaunchAction } from './utils/pwa';
 import {
   Play, Sparkles, Flame, Target, Zap, Save, Crown, Award, Briefcase, Trophy,
   X, Flag,
@@ -236,7 +237,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState('carrera');
   const [isMuted, setIsMuted] = useState(sound.isMuted());
-  const [modal, setModal] = useState(null); // 'store' | 'guide' | 'achievements' | 'saves' | 'hall' | 'manager' | 'newGame'
+  const [modal, setModal] = useState(() => readLaunchAction()); // 'store' | 'sponsors' | 'guide' | 'achievements' | 'saves' | 'hall' | 'manager' | 'newGame'
   const [showTutorial, setShowTutorial] = useState(() => {
     try { return !localStorage.getItem('el_idolo_tutorial_seen_v1'); } catch { return false; }
   });

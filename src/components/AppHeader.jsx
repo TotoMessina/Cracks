@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Trophy, Dumbbell, ShoppingBag, BookOpen, Volume2, VolumeX, Play, RotateCcw,
-  Coins, Save, Crown, Award, Briefcase, Globe, Menu, Megaphone,
+  Coins, Save, Crown, Award, Briefcase, Globe, Menu, Megaphone, Download, WifiOff, RefreshCw,
 } from 'lucide-react';
 import { getActiveSponsorIds, SPONSOR_SECTORS } from '../data/store';
+import { getPwaState, subscribePwa, triggerPwaInstall, applyPwaUpdate } from '../utils/pwa';
 import { sound } from '../utils/audio';
 
 const TABS = [
@@ -36,7 +37,11 @@ export default function AppHeader({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [volume, setVolume] = useState(() => sound.getVolume());
+  const [pwa, setPwa] = useState(() => getPwaState());
+  const [iosTipOpen, setIosTipOpen] = useState(false);
   const menuRef = useRef(null);
+
+  useEffect(() => subscribePwa(setPwa), []);
 
   const handleSelectVolume = (nextVol) => {
     const applied = sound.setVolume(nextVol);
@@ -89,6 +94,41 @@ export default function AppHeader({
           </nav>
 
           <div className="flex items-center gap-1.5">
+            {!pwa.isOnline && (
+              <span
+                className="flex items-center gap-1 px-2 py-1 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-[10px] font-black"
+                title="Sin conexión: tus partidas se guardan localmente en el dispositivo"
+              >
+                <WifiOff className="w-3 h-3" />
+                <span className="hidden sm:inline">Offline</span>
+              </span>
+            )}
+
+            {pwa.updateReady && (
+              <button
+                type="button"
+                onClick={() => { sound.playClick(); applyPwaUpdate(); }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#22E748] text-black text-xs font-black hover:brightness-110 transition-all cursor-pointer"
+                title="Hay una nueva versión lista sin perder tu partida"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Actualizar</span>
+              </button>
+            )}
+
+            {pwa.canInstall && !pwa.isInstalled && (
+              <button
+                type="button"
+                onClick={() => { sound.playClick(); triggerPwaInstall(); }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-black text-emerald-200 transition-all cursor-pointer"
+                title="Instalar El Ídolo como aplicación"
+                aria-label="Instalar App"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Instalar</span>
+              </button>
+            )}
+
             <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-xs font-black" title="Monedas de Potrero">
               <Coins className="w-3.5 h-3.5 text-amber-400" />
               <span>{player?.coins ?? 0}</span>
@@ -183,6 +223,35 @@ export default function AppHeader({
                     </div>
                   </div>
                   <div className="my-1 border-t border-white/10" />
+                  {!pwa.isInstalled && (pwa.canInstall || pwa.isIos) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sound.playClick();
+                          if (pwa.canInstall) {
+                            setMenuOpen(false);
+                            triggerPwaInstall();
+                          } else {
+                            setIosTipOpen(v => !v);
+                          }
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 shrink-0 text-[#22E748]" />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold text-emerald-200 leading-tight">Instalar App</span>
+                          <span className="block text-[10px] text-gray-400 leading-tight">Jugá sin internet en pantalla completa</span>
+                        </div>
+                      </button>
+                      {iosTipOpen && pwa.isIos && (
+                        <p className="px-3 pb-2 text-[10px] text-emerald-200/90 leading-snug">
+                          En iPhone/iPad: tocá <strong>Compartir</strong> y elegí <strong>Agregar a inicio</strong>.
+                        </p>
+                      )}
+                      <div className="my-1 border-t border-white/10" />
+                    </>
+                  )}
                   <button
                     onClick={() => { sound.playClick(); setMenuOpen(false); onOpen('newGame'); }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left hover:bg-red-500/10 transition-colors cursor-pointer"
