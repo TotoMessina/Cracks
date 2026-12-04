@@ -2,7 +2,7 @@ import { getLeague } from '../data/clubs';
 import { getAgent } from './agents';
 import { hasModifier } from './challenges';
 import { getClubPlayingTimeHint, getPlayerOverall } from './career';
-import { COACH_STYLES, makeCoach } from './coach';
+import { COACH_STYLES, makeCoach, getClubSchemeFit } from './coach';
 import { domesticCupName, estimatedQualification } from './competitions';
 import { ballonLeagueProfile, seededRandom } from './rivals';
 import { getClubObjective } from './world';
@@ -166,6 +166,7 @@ export function evaluateClubOffer(player, offer) {
   // 4. Extra sporting variables
   const coach = makeCoach(club, season);
   const coachStyle = COACH_STYLES[coach?.style];
+  const schemeFit = offer.schemeFit || getClubSchemeFit(player, club, coach);
   const playingTime = offer.role || getClubPlayingTimeHint(player, club);
   const ballonSpot = ballonLeagueProfile(club.league);
   const prestige = club.prestige ?? club.reputation;
@@ -230,6 +231,7 @@ export function evaluateClubOffer(player, offer) {
     },
     sporting: {
       coachLabel: blurCoach ? 'Estilo sin confirmar (?)' : `${coachStyle?.icon || '📋'} ${coachStyle?.label || 'Equilibrado'}`,
+      schemeFit,
       playingTime,
       pressureLabel,
       spotlightLabel,

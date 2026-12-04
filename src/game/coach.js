@@ -11,7 +11,136 @@ export const COACH_STYLES = {
 };
 const STYLE_IDS = Object.keys(COACH_STYLES);
 
-export const COACH_SCHEMES = ['4-3-3', '4-4-2', '3-5-2', '4-2-3-1', '5-3-2'];
+export const COACH_SCHEMES = ['4-3-3', '4-3-3 (Sin 9)', '4-4-2', '3-5-2', '4-2-3-1', '5-3-2'];
+
+export const SCHEME_ROLE_FIT = {
+  '4-3-3': {
+    delantero: {
+      nueve_area: { fit: 1, reason: 'Usa 9 de área y extremos' },
+      extremo: { fit: 1, reason: 'Extremos abiertos en el frente' },
+      falso_nueve: { fit: 0, reason: 'Puede adaptarse como 9 móvil' },
+    },
+    enganche: {
+      enganche_clasico: { fit: -1, reason: '4-3-3 con interiores, sin enganche clásico' },
+      media_punta: { fit: 0, reason: 'Puede adaptarse como interior adelantado' },
+      organizador: { fit: 1, reason: 'Ideal como eje/interior organizador' },
+    },
+    defensor: {
+      central_clasico: { fit: 1, reason: 'Zaga central clásica en línea de 4' },
+      lateral_ofensivo: { fit: 1, reason: 'Laterales con proyección constante' },
+      libero_salida: { fit: 0, reason: 'Central con buena salida' },
+    },
+    arquero: {
+      arquero_libero: { fit: 1, reason: 'Favorece arquero que sale jugando' },
+      arquero_atajador: { fit: 0, reason: 'Cumple bajo los tres palos' },
+    },
+  },
+  '4-3-3 (Sin 9)': {
+    delantero: {
+      nueve_area: { fit: -1, reason: 'Juega sin 9 de área fijo (usa falso 9)' },
+      falso_nueve: { fit: 1, reason: 'Esquema pensado para falso 9 libre' },
+      extremo: { fit: 1, reason: 'Los extremos rompen al espacio' },
+    },
+    enganche: {
+      enganche_clasico: { fit: 1, reason: 'Llega libre al área sin 9 delante' },
+      media_punta: { fit: 1, reason: 'Alterna como falso 9 o llegador' },
+      organizador: { fit: 1, reason: 'Circulación constante en el medio' },
+    },
+    defensor: {
+      central_clasico: { fit: 0, reason: 'Defensa adelantada que exige pase' },
+      lateral_ofensivo: { fit: 1, reason: 'Amplitud por banda clave en el esquema' },
+      libero_salida: { fit: 1, reason: 'Fundamental para iniciar desde el fondo' },
+    },
+    arquero: {
+      arquero_libero: { fit: 1, reason: 'Indispensable como primer pase atrás' },
+      arquero_atajador: { fit: -1, reason: 'Exige arquero líbero con juego de pies' },
+    },
+  },
+  '4-4-2': {
+    delantero: {
+      nueve_area: { fit: 1, reason: 'Doble punta clásica de área' },
+      extremo: { fit: 0, reason: 'Adaptable por banda como volante' },
+      falso_nueve: { fit: -1, reason: 'Prefiere puntas de referencia, sin falso 9' },
+    },
+    enganche: {
+      enganche_clasico: { fit: -1, reason: '4-4-2 rígido sin enganche detrás del 9' },
+      media_punta: { fit: -1, reason: 'Sin puesto natural para mediapunta libre' },
+      organizador: { fit: 1, reason: 'Doble 5 clásico para ordenar la mitad' },
+    },
+    defensor: {
+      central_clasico: { fit: 1, reason: 'Pareja de centrales tradicional' },
+      lateral_ofensivo: { fit: 0, reason: 'Lateral equilibrado sin desprotegerse' },
+      libero_salida: { fit: -1, reason: 'Línea de 4 clásica sin líbero suelto' },
+    },
+    arquero: {
+      arquero_atajador: { fit: 1, reason: 'Ideal para bloque compacto' },
+      arquero_libero: { fit: 0, reason: 'Cumple sin necesidad de salir lejos' },
+    },
+  },
+  '4-2-3-1': {
+    delantero: {
+      nueve_area: { fit: 1, reason: '9 único respaldado por el enganche' },
+      extremo: { fit: 1, reason: 'Tridente ofensivo detrás del punta' },
+      falso_nueve: { fit: 0, reason: 'Alterna bien con los mediapuntas' },
+    },
+    enganche: {
+      enganche_clasico: { fit: 1, reason: 'El esquema ideal para el 10 clásico' },
+      media_punta: { fit: 1, reason: 'Libertad detrás del delantero centro' },
+      organizador: { fit: 1, reason: 'Doble pivote ideal para organizar' },
+    },
+    defensor: {
+      central_clasico: { fit: 1, reason: 'Sostén sólido tras el doble pivote' },
+      lateral_ofensivo: { fit: 1, reason: 'Sube por banda con cobertura atrás' },
+      libero_salida: { fit: 0, reason: 'Buena salida limpia' },
+    },
+    arquero: {
+      arquero_atajador: { fit: 1, reason: 'Seguridad bajo palos' },
+      arquero_libero: { fit: 1, reason: 'Alternativa válida en salida corta' },
+    },
+  },
+  '3-5-2': {
+    delantero: {
+      nueve_area: { fit: 1, reason: 'Doble punta abastecida por carrileros' },
+      falso_nueve: { fit: 1, reason: 'Segunda punta móvil junto al 9' },
+      extremo: { fit: -1, reason: 'Juega con carrileros, sin extremos puros' },
+    },
+    enganche: {
+      enganche_clasico: { fit: 1, reason: 'Armador suelto detrás de los dos puntas' },
+      media_punta: { fit: 0, reason: 'Acompaña desde atrás' },
+      organizador: { fit: 1, reason: 'Eje de un mediocampo poblado' },
+    },
+    defensor: {
+      central_clasico: { fit: 1, reason: 'Stopper en línea de 3 centrales' },
+      libero_salida: { fit: 1, reason: 'Líbero natural en defensa de tres' },
+      lateral_ofensivo: { fit: 1, reason: 'Carrilero con toda la banda' },
+    },
+    arquero: {
+      arquero_atajador: { fit: 0, reason: 'Cubierto por 3 centrales' },
+      arquero_libero: { fit: 1, reason: 'Cubre espaldas de línea de tres' },
+    },
+  },
+  '5-3-2': {
+    delantero: {
+      nueve_area: { fit: 1, reason: 'Referencia directa para pelotazos y centros' },
+      falso_nueve: { fit: -1, reason: 'Pide puntas de choque, no falso 9' },
+      extremo: { fit: -1, reason: 'Línea de 5 con carrileros, sin extremos' },
+    },
+    enganche: {
+      enganche_clasico: { fit: -1, reason: '5-3-2 defensivo sin lugar para el 10' },
+      media_punta: { fit: -1, reason: 'Prioriza volantes de marca y recorrido' },
+      organizador: { fit: 1, reason: 'Volante central clave para la contra' },
+    },
+    defensor: {
+      central_clasico: { fit: 1, reason: 'Fortaleza aérea en línea de cinco' },
+      libero_salida: { fit: 1, reason: 'Sobra detrás de los stoppers' },
+      lateral_ofensivo: { fit: 1, reason: 'Carrilero largo en bloque bajo' },
+    },
+    arquero: {
+      arquero_atajador: { fit: 1, reason: 'Prioriza reflejos bajo el arco' },
+      arquero_libero: { fit: -1, reason: 'Bloque bajo que prefiere atajador clásico' },
+    },
+  },
+};
 
 export const TACTICAL_STYLES = {
   posesion: {
@@ -149,6 +278,34 @@ export function coachMinutesFactor(coach, player) {
   if (group === 'old') f *= style.old;
   if (style.form) f *= (player.form || 0) > 0 ? 1.1 : (player.form || 0) < 0 ? 0.85 : 1;
   return f;
+}
+
+/**
+ * Evaluates whether the player's position + tactical role fits a target club's coach scheme.
+ * Returns { fit (-1 | 0 | 1), scheme, tacticalStyle, role, coach, reason, tag }.
+ */
+export function getClubSchemeFit(player, club, coachOverride = null) {
+  const coach = coachOverride
+    || (club && player?.currentClub?.id === club.id && player?.coach
+      ? getCoach(player)
+      : club
+        ? makeCoach(club, player?.seasonsPlayed || 0)
+        : getCoach(player));
+  const scheme = coach?.scheme || '4-3-3';
+  const pos = player?.position || 'delantero';
+  const role = getTacticalRole(player);
+  const posMap = SCHEME_ROLE_FIT[scheme]?.[pos];
+  const entry = posMap?.[role.id] || { fit: 0, reason: `Adaptable al ${scheme}` };
+  const tag = entry.fit === 1 ? 'Encaja perfecto' : entry.fit === -1 ? 'Fuera de esquema' : 'Adaptable';
+  return {
+    fit: entry.fit,
+    scheme,
+    tacticalStyle: TACTICAL_STYLES[coach?.tacticalStyle] || TACTICAL_STYLES.posesion,
+    role,
+    coach,
+    reason: entry.reason,
+    tag,
+  };
 }
 
 /** Does this coach's style suit you right now? 1 = yes, -1 = no, 0 = neutral. */

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Trophy, Dumbbell, ShoppingBag, BookOpen, Volume2, VolumeX, Play, RotateCcw,
-  Coins, Save, Crown, Award, Briefcase, Globe, Menu,
+  Coins, Save, Crown, Award, Briefcase, Globe, Menu, Megaphone,
 } from 'lucide-react';
+import { getActiveSponsorIds, SPONSOR_SECTORS } from '../data/store';
 import { sound } from '../utils/audio';
 
 const TABS = [
@@ -94,9 +95,24 @@ export default function AppHeader({
             </div>
 
             <button
+              onClick={() => { sound.playClick(); onOpen('sponsors'); }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 hover:text-sky-300 transition-all cursor-pointer"
+              title="Agencia de Sponsors por Rubro"
+              aria-label="Sponsors"
+            >
+              <Megaphone className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">Sponsors</span>
+              {player && (
+                <span className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-400/25">
+                  {getActiveSponsorIds(player).length}/{Object.keys(SPONSOR_SECTORS).length}
+                </span>
+              )}
+            </button>
+
+            <button
               onClick={() => { sound.playClick(); onOpen('store'); }}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-gray-200 hover:text-[#22E748] transition-all cursor-pointer"
-              title="Tienda de Estilo & Sponsors"
+              title="Tienda de Estilo & Vida"
               aria-label="Tienda"
             >
               <ShoppingBag className="w-3.5 h-3.5 text-[#22E748]" />

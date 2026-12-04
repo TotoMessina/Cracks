@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getClubById } from '../../data/clubs';
+import { CLUBS, getClubById } from '../../data/clubs';
 import { normalizeAgentSearch } from '../agents';
+import { getClubSchemeFit } from '../coach';
 import { createInitialPlayer, generateOffseasonMarket, generateTransferOffers, getAgentSearchReport, makeContract, normalizePlayer } from '../career';
 
 function establishedPlayer() {
@@ -46,5 +47,56 @@ describe('targeted agent searches', () => {
     const solo = { ...p, modifiers: ['solo_agent'], agentSearch: { clubId: club.id } };
     expect(generateTransferOffers(solo).every(offer => !offer.agentTarget)).toBe(true);
     expect(getAgentSearchReport(solo, null)).toBeNull();
+  });
+
+  it('blocks or penalizes transfers when the target club scheme excludes the player position/role across all positions', () => {
+    // Check all 4 positions find incompatible schemes deterministically
+    const cases = [
+      { position: 'delantero', role: 'nueve_area', compatibleRole: 'falso_nueve' },
+      { position: 'enganche', role: 'enganche_clasico', compatibleRole: 'organizador' },
+      { position: 'defensor', role: 'libero_salida', compatibleRole: 'central_clasico' },
+      { position: 'arquero', role: 'arquero_atajador', compatibleRole: 'arquero_libero' },
+    ];
+
+    cases.forEach(({ position, role, compatibleRole }) => {
+      const base = createInitialPlayer({ initialClubId: 451, position });
+      const player = {
+        ...base,
+        age: 24,
+        fame: 55,
+        tacticalRole: role,
+        stats: Object.fromEntries(Object.keys(base.stats).map(key => [key, 78])),
+      };
+      const mismatchedClub = CLUBS.find(c =>
+        c.id !== player.currentClub.id
+        && !(player.currentClub.rivals || []).includes(c.id)
+        && c.reputation >= 76
+        && c.reputation <= 82
+        && getClubSchemeFit(player, c).fit === -1,
+      );
+      expect(mismatchedClub).toBeTruthy();
+
+      const targeted = { ...player, agentSearch: { clubId: mismatchedClub.id } };
+      const offers = generateTransferOffers(targeted).filter(o => !o.isRenewal && !o.isRival);
+      expect(offers.some(o => o.club.id === mismatchedClub.id)).toBe(false);
+      const report = getAgentSearchReport(targeted, { free: true, offers });
+      expect(report.matched).toBe(0);
+      expect(report.text).toContain(getClubSchemeFit(player, mismatchedClub).scheme);
+
+      // Adapting tactical role into what the scheme wants unlocks the club immediately
+      const adaptedOffers = generateTransferOffers({ ...targeted, tacticalRole: compatibleRole }).filter(o => !o.isRenewal && !o.isRival);
+      expect(adaptedOffers.some(o => o.club.id === mismatchedClub.id)).toBe(true);
+
+      // Or being a clear superstar (+5 above club reputation) overcomes the scheme lock with warning
+      const superstar = {
+        ...targeted,
+        fame: 85,
+        stats: Object.fromEntries(Object.keys(base.stats).map(key => [key, mismatchedClub.reputation + 8])),
+      };
+      const starOffers = generateTransferOffers(superstar).filter(o => !o.isRenewal && !o.isRival);
+      const starOffer = starOffers.find(o => o.club.id === mismatchedClub.id);
+      expect(starOffer).toBeTruthy();
+      expect(starOffer.schemeFit.fit).toBe(-1);
+    });
   });
 });

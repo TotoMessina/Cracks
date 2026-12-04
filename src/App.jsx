@@ -66,7 +66,7 @@ import {
 } from './game/careerTournaments';
 import { applyEffects, addIdolatry, withStatueCheck, seasonsAtCurrentClub, STATUE_MIN_SEASONS, EFFECT_LABELS } from './game/effects';
 import { drawPreseasonCards } from './data/cards';
-import { CLUB_CONTRIBUTION, SPONSORS, sponsorFixedPay, changeResidence } from './data/store';
+import { CLUB_CONTRIBUTION, SPONSORS, SPONSOR_SECTORS, SPONSOR_CLAUSES, sponsorFixedPay, sponsorGoalBonusPay, changeResidence, getActiveSponsors, canSignSponsor, getSponsorAffinity } from './data/store';
 import { DILEMMAS, getRandomDilemma } from './data/dilemmas';
 import { areRivals, setWorld, refreshClub, getClubById } from './data/clubs';
 import { getClubObjective, CLUB_DRIFT_LIMIT } from './game/world';
@@ -96,6 +96,7 @@ import {
 const TrophyCabinet = lazy(() => import('./components/TrophyCabinet'));
 const TrainingZone = lazy(() => import('./components/TrainingZone'));
 const StoreModal = lazy(() => import('./components/StoreModal'));
+const SponsorsModal = lazy(() => import('./components/SponsorsModal'));
 const GuideModal = lazy(() => import('./components/GuideModal'));
 const NewGameModal = lazy(() => import('./components/NewGameModal'));
 const PreseasonCardsModal = lazy(() => import('./components/PreseasonCardsModal'));
@@ -559,9 +560,13 @@ export default function App() {
       const existing = next.clubHistory.find(h => h.clubId === newClub.id);
       // Coming back home keeps part of the love (unless you betrayed them)
       next.idolatry = isRival ? 0 : existing && !existing.leftAsRival ? Math.round(existing.maxIdolatry * 0.6) : 10;
-      next.managerRelationship = 65;
-      next.lockerRoomChemistry = 65;
+      next.managerRelationship = offer.tradeoff?.type === 'turbulent' ? 57 : 65;
+      next.lockerRoomChemistry = offer.tradeoff?.type === 'turbulent' ? 57 : 65;
       next.isClubCaptain = false;
+      if (offer.tradeoff?.type === 'golden_cage') {
+        next.form = Math.max(-2, (prev.form || 0) - 1);
+        next.persona = Math.max(-100, (prev.persona || 0) - 4);
+      }
       if (!existing) {
         next.clubHistory.push({
           clubId: newClub.id, clubName: newClub.name, seasons: 0, goals: 0, matches: 0,
@@ -1267,6 +1272,7 @@ export default function App() {
   const handleBuyStoreItem = (item) => {
     const prev = playerRef.current;
     if (!prev || prev.money < item.cost || prev.lifestyle?.includes(item.id)) return;
+    if (item.minOvr && getPlayerOverall(prev) < item.minOvr) return;
     let next = {
       ...prev,
       stats: { ...prev.stats },
@@ -1287,7 +1293,11 @@ export default function App() {
       next = applyEffects(next, { idolatria: 15 });
     } else if (item.id === 'preparador_elite') {
       next = applyEffects(next, { resistencia: 1 });
+    } else if (item.id === 'suplemento_dudoso') {
+      const physical = next.stats.potencia !== undefined ? 'potencia' : 'reflejos';
+      next = applyEffects(next, { [physical]: 3, [keyStat]: 2 });
     }
+    if (item.downsideEffects) next = applyEffects(next, item.downsideEffects);
     commitPlayer(next);
     pushAchievements(next);
   };
@@ -1328,22 +1338,40 @@ export default function App() {
     pushAchievements(next);
   };
 
-  const handleSignSponsor = (sponsorId) => {
+  const handleSignSponsor = (sponsorId, clauseId = 'balanceado') => {
     const prev = playerRef.current;
-    if (!prev || prev.isRetired || prev.sponsor || prev.seasonInProgress?.results?.length) return;
+    if (!prev || prev.isRetired || prev.seasonInProgress?.results?.length) return;
     const sp = SPONSORS.find(s => s.id === sponsorId);
-    if (!sp || (prev.fame || 0) < sp.minFame) return;
+    if (!sp) return;
+    const check = canSignSponsor(sp, prev);
+    if (!check.ok) return;
+    const prevSponsors = Array.isArray(prev.sponsors) && prev.sponsors.length
+      ? prev.sponsors
+      : (prev.sponsor ? [prev.sponsor] : []);
+    const nextSponsors = [...prevSponsors, sp.id];
+    const clause = SPONSOR_CLAUSES[clauseId] || SPONSOR_CLAUSES.balanceado;
+    const aff = check.affinity || getSponsorAffinity(sp, prev);
+    const fixedPay = sponsorFixedPay(sp, prev.fame, prev, clause.id);
+    const goalBonus = sponsorGoalBonusPay(sp, prev, clause.id);
+    const sector = SPONSOR_SECTORS[sp.sector];
     let next = {
       ...prev,
-      sponsor: sp.id,
+      sponsors: nextSponsors,
+      sponsor: nextSponsors[0] || null,
+      sponsorClauses: { ...(prev.sponsorClauses || {}), [sp.id]: clause.id },
       ...(sp.personaDelta ? { persona: Math.max(-100, Math.min(100, (prev.persona || 0) + sp.personaDelta)) } : {}),
     };
-    if (sp.idolatryDelta) next = applyEffects(next, { idolatria: sp.idolatryDelta });
+    next = applyEffects(next, {
+      ...(sp.idolatryDelta ? { idolatria: sp.idolatryDelta } : {}),
+      ...(sp.energyDelta ? { energia: sp.energyDelta } : {}),
+      ...(sp.dtDelta ? { dt: sp.dtDelta } : {}),
+      ...(sp.formDelta ? { forma: sp.formDelta } : {}),
+    });
     commitPlayer(next);
     pushToast({
       icon: sp.icon,
-      title: `Sponsor: ${sp.short}`,
-      desc: `+$${sponsorFixedPay(sp, prev.fame).toLocaleString('es-AR')} asegurados + $${sp.goalBonus.toLocaleString('es-AR')} si cumplís la meta.`,
+      title: `Sponsor (${sector?.label || sp.sector}): ${sp.short}`,
+      desc: `+$${fixedPay.toLocaleString('es-AR')} asegurados + $${goalBonus.toLocaleString('es-AR')} si cumplís la meta${aff?.label ? ` · ${aff.label}` : ''}.${sp.warning ? ` (${sp.warning})` : ''}`,
     });
   };
 
@@ -1894,16 +1922,26 @@ export default function App() {
                             {player.agentDirective && player.agentDirective !== 'balanced' ? ` · ${getAgentDirective(player).icon}` : ''}
                           </button>
                           {(() => {
-                            const sp = SPONSORS.find(s => s.id === player.sponsor);
-                            if (sp) return <span className="chip chip-up shrink-0" title={sp.goalDesc}>{sp.icon} {sp.short}</span>;
-                            if (!player.seasonInProgress?.results?.length) {
-                              return (
-                                <button onClick={() => setModal('store')} className="chip shrink-0 cursor-pointer hover:border-white/30" title="Firmar sponsor de temporada">
-                                  📣 Elegir sponsor
-                                </button>
-                              );
-                            }
-                            return null;
+                            const activeSponsors = getActiveSponsors(player);
+                            const maxSectors = Object.keys(SPONSOR_SECTORS).length;
+                            const canAddMore = !player.seasonInProgress?.results?.length && activeSponsors.length < maxSectors;
+                            return (
+                              <>
+                                {activeSponsors.map(sp => {
+                                  const sector = SPONSOR_SECTORS[sp.sector];
+                                  return (
+                                    <span key={sp.id} className="chip chip-up shrink-0" title={`${sector?.label || ''}: ${sp.goalDesc}`}>
+                                      {sp.icon} {sp.short}
+                                    </span>
+                                  );
+                                })}
+                                {canAddMore && (
+                                  <button onClick={() => setModal('sponsors')} className="chip shrink-0 cursor-pointer hover:border-white/30" title="Abrir Agencia de Sponsors por rubro">
+                                    {activeSponsors.length > 0 ? `📣 +Sponsor (${activeSponsors.length}/${maxSectors})` : '📣 Elegir sponsor'}
+                                  </button>
+                                )}
+                              </>
+                            );
                           })()}
                           {getContinentalEntry(player) && (
                             <span className="chip chip-up shrink-0" title="Copa internacional">
@@ -2250,7 +2288,8 @@ export default function App() {
           onClose={closeModal}
         />
       )}
-      {modal === 'store' && <StoreModal player={player} onBuyItem={handleBuyStoreItem} onChangeResidence={handleChangeResidence} onContributeClub={handleContributeClub} onSignSponsor={handleSignSponsor} onClose={closeModal} />}
+      {modal === 'store' && <StoreModal player={player} onBuyItem={handleBuyStoreItem} onChangeResidence={handleChangeResidence} onContributeClub={handleContributeClub} onClose={closeModal} />}
+      {modal === 'sponsors' && <SponsorsModal player={player} onSignSponsor={handleSignSponsor} onClose={closeModal} />}
 
       {/* National team call-up decision */}
       {ntCallOpen && player.seasonInProgress?.ntCall && !player.seasonInProgress.ntDecision && (

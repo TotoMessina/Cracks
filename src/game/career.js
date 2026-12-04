@@ -6,7 +6,7 @@ import { advanceMedicalPlan, medicalPlan, roundCondition } from './conditioning'
 import { careerLimitReason, getAgingProfile, seasonParticipation, veteranAttributeChange, veteranFitness } from './aging';
 import { compareLeagueRows, makeLeagueFixtures, scoreForWinner, simulateLeagueFixtures, simulateScore } from './matchEngine';
 import { generateRivals, getNemesis } from './rivals';
-import { getCoach, coachMinutesFactor, getTacticalRole, tacticalFit, TACTICAL_STYLES } from './coach';
+import { getCoach, coachMinutesFactor, getTacticalRole, tacticalFit, getClubSchemeFit, TACTICAL_STYLES } from './coach';
 import { injuryMultiplier, newChallenge, challengeStartClub, hasModifier, TOP_FIVE_LEAGUES } from './challenges';
 import {
   getAgent, clauseBuyerMult, CLAUSE_OPTIONS, DEFAULT_TERMS, DEFAULT_AGENT, AGENT_DIRECTIVES, DEFAULT_DIRECTIVE,
@@ -347,6 +347,8 @@ export function createInitialPlayer({
     agentDirective: DEFAULT_DIRECTIVE,
     precontract: null,
     sponsor: null,
+    sponsors: [],
+    sponsorClauses: {},
     family: { partner: null, hasChild: false, childBornAge: null, childMentored: false },
     dynasty: dynasty ? {
       parentName: dynasty.parentName,
@@ -468,7 +470,10 @@ export function normalizePlayer(saved) {
   p.agentDirective = AGENT_DIRECTIVES[p.agentDirective] ? p.agentDirective : DEFAULT_DIRECTIVE;
   p.agentSearch = normalizeAgentSearch(p.agentSearch);
   p.precontract ??= null;
-  p.sponsor ??= null;
+  const rawSponsors = Array.isArray(p.sponsors) ? p.sponsors.filter(Boolean) : [];
+  p.sponsors = rawSponsors.length ? [...new Set(rawSponsors)] : (p.sponsor ? [p.sponsor] : []);
+  p.sponsor = p.sponsors[0] ?? null;
+  p.sponsorClauses = p.sponsorClauses && typeof p.sponsorClauses === 'object' ? p.sponsorClauses : {};
   setWorld(p.world);
   p.currentClub = refreshClub(p.currentClub);
   p.teammates = normalizeTeammates(p.teammates, p.currentClub, p.position, getPlayerOverall(p), p.seasonsPlayed);
@@ -553,6 +558,8 @@ export function getInjuryRisk(player, { condition = null } = {}) {
   if (player.lifestyle?.includes('nutricionista_elite')) risk -= 3;
   if (player.lifestyle?.includes('kinesiologo_veterano')) risk -= 2;
   if (player.lifestyle?.includes('preparador_elite')) risk -= 2;
+  if (player.lifestyle?.includes('suplemento_dudoso')) risk += 4;
+  if (player.lifestyle?.includes('palco_vip_nocturno')) risk += 3;
   if (player.seasonBoosts?.recoveryPhysio) risk -= 3;
   const ageRisk = player.age - getAgingProfile(player.position).injuryAge;
   if (ageRisk > 0) risk += ageRisk * 1.2;
@@ -1523,9 +1530,18 @@ const RECRUITING_NEEDS = {
 
 export function getRecruitmentPlan(player, club) {
   const { factor, tier, label, competitorOverall, competitorAge } = getSquadRole(player, { club, round: null });
-  const need = competitorOverall <= club.reputation - 2 || competitorAge >= 32 ? 'position'
-    : tier === 'bench' ? 'depth' : 'competition';
-  return { clubId: club.id, factor, tier, label, need, description: RECRUITING_NEEDS[need] };
+  const schemeFit = getClubSchemeFit(player, club);
+  const need = schemeFit.fit === -1
+    ? 'mismatch'
+    : competitorOverall <= club.reputation - 2 || competitorAge >= 32
+      ? 'position'
+      : tier === 'bench'
+        ? 'depth'
+        : 'competition';
+  const description = schemeFit.fit === -1
+    ? `${schemeFit.scheme}: ${schemeFit.reason}`
+    : RECRUITING_NEEDS[need];
+  return { clubId: club.id, factor, tier, label, need, description, schemeFit };
 }
 
 function wageCeiling(club, role) {
@@ -1533,9 +1549,13 @@ function wageCeiling(club, role) {
   return Math.round(computeSalary(club, level) * 1.28);
 }
 
-function canRecruit(player, club, role, transferFee) {
+function canRecruit(player, club, role, transferFee, { ignoreScheme = false } = {}) {
   if (transferFee > computeClubBudget(club)) return false;
   const overall = getPlayerOverall(player);
+  const schemeFit = role?.schemeFit || getClubSchemeFit(player, club);
+  if (!ignoreScheme && schemeFit.fit === -1 && overall < club.reputation + 5) {
+    return false;
+  }
   const veteran = player.age >= getAgingProfile(player.position).reviewAge;
   if (veteran && (veteranFitness(player) < 53 || (role.tier === 'bench' && overall < 86))) return false;
   const depthFit = role.tier !== 'bench' || (player.age <= 22 && overall >= club.reputation - 12)
@@ -1673,7 +1693,7 @@ export function generateTransferOffers(player, { transferFee = 0, allowRival = t
       const sameRegion = soloNoAgent ? lg.country === homeLeague.country : lg.continent === homeContinent;
       return c.id !== currentClub.id && !(currentClub.rivals || []).includes(c.id)
         && sameRegion && c.reputation <= currentClub.reputation + 4 && canMoveTo(c)
-        && canRecruit(player, c, roleFor(c), transferFee);
+        && canRecruit(player, c, roleFor(c), transferFee, { ignoreScheme: true });
     });
   }
 
@@ -1687,9 +1707,12 @@ export function generateTransferOffers(player, { transferFee = 0, allowRival = t
     });
   }
 
-  // Prefer directive targets, or veteran last-dance / step-up destinations, then random
-  const priority = { position: 2, competition: 1, depth: 0 };
-  const shuffled = shuffle(candidates).sort((a, b) => priority[roleFor(b).need] - priority[roleFor(a).need]);
+  // Prefer scheme-fitting clubs and high positional need, then directive order
+  const priority = { position: 2, competition: 1, depth: 0, mismatch: -1 };
+  const shuffled = shuffle(candidates).sort((a, b) => {
+    const fitDiff = (roleFor(b).schemeFit?.fit ?? 0) - (roleFor(a).schemeFit?.fit ?? 0);
+    return fitDiff || (priority[roleFor(b).need] ?? 0) - (priority[roleFor(a).need] ?? 0);
+  });
   let picks = shuffled;
   if (directive === 'europe') {
     const eu = shuffled.filter(c => getLeague(c.league).continent === 'eu');
@@ -1714,23 +1737,38 @@ export function generateTransferOffers(player, { transferFee = 0, allowRival = t
 
   const hasYacht = player.lifestyle?.includes('yate_mediterraneo') || player.lifestyle?.includes('yate_lujo');
   const hasClubShare = player.lifestyle?.includes('accionista_club');
-  const maxClubs = (hasYacht ? 3 : 2) + (hasClubShare ? 1 : 0) + agent.extraOffers;
+  const levelBonusOffers = overall >= 89 ? 2 : overall >= 82 ? 1 : 0;
+  const maxClubs = (hasYacht ? 3 : 2) + (hasClubShare ? 1 : 0) + agent.extraOffers + levelBonusOffers;
   const picked = [];
   for (const club of rankByAgentSearch(player, picks, roleFor, search)) {
     if (picked.length >= maxClubs) break;
     if (!offers.some(o => o.club.id === club.id) && !picked.some(c => c.id === club.id)) picked.push(club);
   }
-  picked.forEach(club => {
+  picked.forEach((club, idx) => {
     const isHome = homecomingIds.has(club.id);
     const role = roleFor(club);
+    const schemeFit = role.schemeFit || getClubSchemeFit(player, club);
+    const schemeSalaryMult = schemeFit.fit === -1 ? 0.9 : 1;
+    const isGoldenCage = VETERAN_DEST_LEAGUES.has(club.league) && marketAge < 31 && overall >= 79 && !isHome;
+    const isTurbulent = !isGoldenCage && !isHome && overall >= 78 && idx > 0 && Math.random() < 0.25;
+    const salaryBoost = isGoldenCage ? 1.42 : isTurbulent ? 1.2 : 1;
+    const tradeoff = isGoldenCage
+      ? { type: 'golden_cage', label: 'Salario récord · Liga menos exigente (−1 forma y −4 perfil al firmar)' }
+      : isTurbulent
+        ? { type: 'turbulent', label: '+20% sueldo · Vestuario dividido (−8 vestuario y −5 DT al llegar)' }
+        : schemeFit.fit === -1
+          ? { type: 'scheme_mismatch', label: `Esquema ${schemeFit.scheme}: ${schemeFit.reason} (−10% oferta)` }
+          : null;
     offers.push({
       club,
       role,
+      schemeFit,
       isRenewal: false,
       isRival: false,
       isHomecoming: isHome,
+      tradeoff,
       agentTarget: matchesAgentDestination(search, club),
-      salary: offerWage(club, role, computeSalary(club, overall) * (1.05 + Math.random() * 0.15) * lawyerMultiplier),
+      salary: offerWage(club, role, computeSalary(club, overall) * (1.05 + Math.random() * 0.15) * salaryBoost * schemeSalaryMult * lawyerMultiplier),
       message: isHome && directive === 'homecoming'
         ? `${club.name} (${leagueName(club.league)}) te abre las puertas para pegar la vuelta a casa.`
         : `${club.name} (${leagueName(club.league)}) te quiere como refuerzo. ${club.profile || ''}`.trim()
@@ -1761,9 +1799,13 @@ export function getAgentSearchReport(player, market) {
   const club = search.clubId ? CLUBS.find(candidate => candidate.id === search.clubId) : null;
   const fee = player.flags?.transferRequested ? discountedClause(player.contract) : player.contract?.releaseClause || 0;
   const overBudget = club && player.contract?.yearsLeft > 0 && !market?.free && fee > computeClubBudget(club);
+  const schemeFit = club ? getClubSchemeFit(player, club) : null;
+  const schemeMismatch = club && schemeFit?.fit === -1 && getPlayerOverall(player) < club.reputation + 5;
   return { label, matched: 0, text: overBudget
     ? 'La cláusula supera el presupuesto estimado del club y esta vez no llegó una propuesta.'
-    : specific ? 'No llegó una propuesta de ese destino en esta ventana.' : 'No llegaron nuevas propuestas en esta ventana.' };
+    : schemeMismatch
+      ? `El DT de ${club.shortName} juega ${schemeFit.scheme} (${schemeFit.reason}) y no buscó un ${schemeFit.role.label}.`
+      : specific ? 'No llegó una propuesta de ese destino en esta ventana.' : 'No llegaron nuevas propuestas en esta ventana.' };
 }
 
 export const MINIGAME_LABEL = {

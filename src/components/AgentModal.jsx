@@ -4,7 +4,8 @@ import { AGENTS, AGENT_DIRECTIVES, getAgent, getAgentDirective, canChangeAgent }
 import { AGENT_SEARCH_PRIORITIES, agentSearchLabel, getAgentSearch } from '../game/agents';
 import { CLUBS, LEAGUES, getLeague } from '../data/clubs';
 import { hasModifier } from '../game/challenges';
-import { canRequestTransfer, discountedClause } from '../game/career';
+import { canRequestTransfer, discountedClause, getPlayerOverall } from '../game/career';
+import { getClubSchemeFit } from '../game/coach';
 import { sound } from '../utils/audio';
 
 const searchField = 'w-full rounded-lg border border-white/15 bg-[#0e1712] px-2.5 py-1.5 text-xs text-white disabled:opacity-60';
@@ -70,6 +71,25 @@ function AgentSearchForm({ player, onSave }) {
           </label>
         </div>
       )}
+      {scope === 'club' && clubId && (() => {
+        const targetClub = CLUBS.find(c => c.id === clubId);
+        if (!targetClub) return null;
+        const sf = getClubSchemeFit(player, targetClub);
+        const ovr = getPlayerOverall(player);
+        const blockedByScheme = sf.fit === -1 && ovr < targetClub.reputation + 5;
+        return (
+          <div className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+            sf.fit > 0
+              ? 'bg-emerald-950/50 border-emerald-500/35 text-emerald-200'
+              : sf.fit < 0
+                ? 'bg-amber-950/60 border-amber-500/45 text-amber-200'
+                : 'bg-white/5 border-white/10 text-gray-300'
+          }`}>
+            <strong>Esquema de {targetClub.shortName}:</strong> {sf.scheme} ({sf.tag}) · {sf.reason}
+            {blockedByScheme && ' · Difícil que te fichen salvo superar por +5 el nivel del club.'}
+          </div>
+        );
+      })()}
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={!canSave} className="rounded-lg bg-sky-300 px-2.5 py-1.5 text-[11px] font-bold text-slate-950 disabled:opacity-50">Guardar encargo</button>
         {saved && <button type="button" className="rounded-lg bg-white/10 px-2.5 py-1.5 text-[11px] font-bold text-white" onClick={() => {

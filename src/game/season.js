@@ -203,11 +203,14 @@ export function finalizeSeasonState(prev, seasonData, {
   const { passiveIncome, variableIncome, upkeep, residence } = computeStoreFinances(prev);
   // Prize money grows with the importance of the titles won
   const titleBonus = Math.round(seasonData.earnings * Math.min(0.6, titleWeight / 100)) + (wonNationalFinal ? 150000 : 0);
-  const sponsorPayout = evaluateSponsorPayout(prev, seasonData, { titles });
+  const sponsorPayout = evaluateSponsorPayout(prev, { ...seasonData, wonNationalFinal }, { titles });
   const grossIncome = (seasonData.earnings || 0) + passiveIncome + variableIncome + titleBonus + (sponsorPayout?.total || 0);
   const taxes = computeAnnualTaxes(prev, grossIncome);
   next.money = Math.max(0, (prev.money || 0) + grossIncome - upkeep - taxes);
+  if (sponsorPayout?.famePenalty) next.fame = Math.max(0, (next.fame || 0) + sponsorPayout.famePenalty);
   next.sponsor = null;
+  next.sponsors = [];
+  next.sponsorClauses = {};
 
   // Coins: base + performance
   let coinsEarned = 5;
@@ -233,6 +236,7 @@ export function finalizeSeasonState(prev, seasonData, {
     else idolatryGain -= wasRegular ? 4 : 2;
   }
   if (relegated) idolatryGain -= 6;
+  if (sponsorPayout?.idolatryPenalty) idolatryGain += sponsorPayout.idolatryPenalty;
   if (promotedToPrimera) {
     idolatryGain += 6;
     next.currentClub = {

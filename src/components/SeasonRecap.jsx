@@ -291,12 +291,21 @@ export default function SeasonRecap({ recap, player, onContinue }) {
           });
         }
         if (recap.sponsorPayout) {
-          events.push({
-            key: 'sp',
-            tone: recap.sponsorPayout.met ? 'text-emerald-200' : 'text-gray-300',
-            text: `${recap.sponsorPayout.icon} Sponsor ${recap.sponsorPayout.name}: +$${recap.sponsorPayout.fixed.toLocaleString('es-AR')} fijo${
-              recap.sponsorPayout.met ? ` + $${recap.sponsorPayout.bonus.toLocaleString('es-AR')} bono` : ' (sin bono)'
-            }`,
+          const spItems = Array.isArray(recap.sponsorPayout.items) && recap.sponsorPayout.items.length
+            ? recap.sponsorPayout.items
+            : [recap.sponsorPayout];
+          spItems.forEach((spItem, idx) => {
+            events.push({
+              key: `sp-${spItem.id || idx}`,
+              tone: spItem.penalty > 0 ? 'text-red-300' : spItem.met ? 'text-emerald-200' : 'text-gray-300',
+              text: `${spItem.icon} Sponsor ${spItem.name}: +$${spItem.fixed.toLocaleString('es-AR')} fijo${
+                spItem.met
+                  ? ` + $${spItem.bonus.toLocaleString('es-AR')} bono`
+                  : spItem.penalty > 0
+                    ? ` − $${spItem.penalty.toLocaleString('es-AR')} multa por incumplimiento`
+                    : ' (sin bono)'
+              }`,
+            });
           });
         }
         if (recap.cardSuspension > 0) {

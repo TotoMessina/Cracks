@@ -196,6 +196,18 @@ export default function TransfersModal({
                           🏠 Vuelta a casa
                         </span>
                       )}
+                      {offer.schemeFit && !offer.isStay && !offer.isRenewal && offer.schemeFit.fit !== 0 && (
+                        <span
+                          className={`text-[10px] font-black uppercase px-2 py-0.5 rounded border ${
+                            offer.schemeFit.fit > 0
+                              ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/45'
+                              : 'bg-amber-950/80 text-amber-300 border-amber-500/50'
+                          }`}
+                          title={offer.schemeFit.reason}
+                        >
+                          {offer.schemeFit.fit > 0 ? `✓ ${offer.schemeFit.scheme}` : `⚠️ ${offer.schemeFit.scheme}`}
+                        </span>
+                      )}
                       {offer.isRival && (
                         <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-red-950 text-red-400 border border-red-700/60 animate-pulse flex items-center space-x-1">
                           <AlertOctagon className="w-3 h-3 inline mr-1" />
@@ -211,6 +223,11 @@ export default function TransfersModal({
                       <p className="mt-1 text-[11px] text-gray-300">
                         <strong className="text-sky-200">Rol previsto · {offer.role.label}</strong>
                         {offer.role.description && !offer.isStay && !offer.isRenewal ? ` · ${offer.role.description}` : ''}
+                      </p>
+                    )}
+                    {offer.tradeoff && (
+                      <p className="mt-1 text-[10.5px] font-bold text-amber-300">
+                        ⚠️ {offer.tradeoff.label}
                       </p>
                     )}
                     {offer.negotiation && (
@@ -383,6 +400,21 @@ export default function TransfersModal({
                 <div className="p-2.5 rounded-xl bg-black/30 border border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                   <p className="text-gray-200"><strong className="text-white">DT actual:</strong> {scoutReport.sporting.coachLabel}</p>
                   <p className="text-gray-200"><strong className="text-white">Minutos:</strong> {scoutReport.sporting.playingTime.label}</p>
+                  {scoutReport.sporting.schemeFit && (
+                    <p className="text-gray-200 sm:col-span-2">
+                      <strong className="text-white">Esquema DT:</strong>{' '}
+                      <span className={
+                        scoutReport.sporting.schemeFit.fit > 0
+                          ? 'text-emerald-300 font-bold'
+                          : scoutReport.sporting.schemeFit.fit < 0
+                            ? 'text-amber-300 font-bold'
+                            : 'text-sky-200 font-bold'
+                      }>
+                        {scoutReport.sporting.schemeFit.scheme} ({scoutReport.sporting.schemeFit.tag})
+                      </span>
+                      {' · '}{scoutReport.sporting.schemeFit.reason}
+                    </p>
+                  )}
                   <p className="text-gray-200"><strong className="text-white">Exigencia:</strong> {scoutReport.sporting.pressureLabel}</p>
                   <p className="text-gray-200"><strong className="text-white">Vidriera:</strong> {scoutReport.sporting.spotlightLabel}</p>
                   {scoutReport.sporting.rivalsAtClub.length > 0 && (

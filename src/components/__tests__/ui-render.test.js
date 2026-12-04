@@ -17,6 +17,7 @@ import RivalsPanel from '../RivalsPanel';
 import TransfersModal from '../TransfersModal';
 import AgentModal from '../AgentModal';
 import StoreModal from '../StoreModal';
+import SponsorsModal from '../SponsorsModal';
 import RetirementScreen from '../RetirementScreen';
 import LiveMatchChronicle from '../LiveMatchChronicle';
 import KeyMatchModal from '../KeyMatchModal';
@@ -61,6 +62,7 @@ describe('UI component rendering', () => {
     expect(offersHtml).toContain('Mismo idioma');
     expect(offersHtml).toContain('Estabilidad familiar');
     expect(offersHtml).toContain('bienestar al mudarte');
+    expect(offersHtml).toContain('Esquema DT:');
 
     const leaked = applyFreeTimeAction(rooted, 'social', { rng: () => 0 }).next;
     const pressHtml = renderToStaticMarkup(React.createElement(RivalsPanel, { player: leaked }));
@@ -75,6 +77,7 @@ describe('UI component rendering', () => {
     expect(html).toContain('Encargo para el próximo mercado');
     expect(html).toContain('Boca Juniors · Más minutos');
     expect(html).toContain('Buscar por nombre');
+    expect(html).toContain('Esquema de Boca:');
   });
 
   it('renders AppHeader and PlayerCard with expected navigation and metrics', () => {
@@ -90,6 +93,7 @@ describe('UI component rendering', () => {
       })
     );
     expect(headerHtml).toContain('EL ÍDOLO');
+    expect(headerHtml).toContain('Sponsors');
     expect(headerHtml).toContain('Tienda');
     expect(headerHtml).toContain('Más');
 
@@ -266,6 +270,8 @@ describe('UI component rendering', () => {
     expect(storeHtml).toContain('Nivel de vida y Residencia');
     expect(storeHtml).toContain('Barrio privado');
     expect(storeHtml).toContain('Campo y viñedo');
+    expect(storeHtml).toContain('Suplementación Experimental');
+    expect(storeHtml).not.toContain('Agencia de Sponsors');
 
     const retiredHtml = renderToStaticMarkup(
       React.createElement(RetirementScreen, {
@@ -344,5 +350,27 @@ describe('UI component rendering', () => {
       }),
     );
     expect(cabinetHtml).toContain('Museo');
+
+    const sponsorsModalHtml = renderToStaticMarkup(
+      React.createElement(SponsorsModal, {
+        player: {
+          ...player,
+          fame: 60,
+          persona: 60,
+          sponsors: ['supermercado_hogar'],
+          sponsor: 'supermercado_hogar',
+          personalLife: { ...player.personalLife, partner: 'Estable', child: true },
+        },
+        onSignSponsor: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(sponsorsModalHtml).toContain('Agencia de Sponsors');
+    expect(sponsorsModalHtml).toContain('1/4 rubros cubiertos');
+    expect(sponsorsModalHtml).toContain('Deportivo &amp; Fitness');
+    expect(sponsorsModalHtml).toContain('Consumo &amp; Familiar');
+    expect(sponsorsModalHtml).toContain('Mesa de Negociación');
+    expect(sponsorsModalHtml).toContain('Fijo blindado (+12% fijo)');
+    expect(sponsorsModalHtml).toContain('CR-Lab Fitness');
   });
 });
